@@ -1,0 +1,5 @@
+peringkat,atribut,jumlah_kategori,entropy_dataset,entropy_atribut,information_gain
+1,hari,7,1.515441,1.348379,0.167062
+2,kategori_proporsi_wni,3,1.515441,1.402740,0.112700
+3,kategori_proporsi_wna,3,1.515441,1.402740,0.112700
+4,kategori_hari,2,1.515441,1.480554,0.034887
