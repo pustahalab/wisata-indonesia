@@ -1,4 +1,0 @@
-cluster_id,label_cluster,jumlah_hari,rata_wni,rata_wna,rata_total,rata_kuota,rata_rasio,persen_weekend,n_sepi,n_sedang,n_padat
-0,Sepi,57,108.1754,50.1579,158.3333,335.0877,0.4796,3.5088,32,25,0
-1,Sedang,32,292.0312,74.6875,366.7188,543.7500,0.6847,100.0000,4,19,9
-2,Ramai,31,191.6452,71.8710,263.5161,309.6774,0.8525,0.0000,0,13,18
