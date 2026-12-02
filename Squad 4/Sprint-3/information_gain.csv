@@ -1,8 +1,0 @@
-peringkat,atribut,kelompok,jumlah_kategori,entropy_dataset,entropy_atribut,information_gain,persen_gain_dari_entropy_dataset
-1,hari,Prediktor utama,7,1.515441,1.348379,0.167062,11.023998
-2,kategori_proporsi_wni,Prediktor utama,3,1.515441,1.402740,0.112700,7.436804
-3,kategori_proporsi_wna,Prediktor utama,3,1.515441,1.402740,0.112700,7.436804
-4,kategori_hari,Prediktor utama,2,1.515441,1.480554,0.034887,2.302086
-,kuota_harian (kategori),Demonstrasi data leakage (tidak diperingkat),3,1.515441,1.420745,0.094696,6.248751
-,total_kunjungan (kategori),Demonstrasi data leakage (tidak diperingkat),3,1.515441,1.051460,0.463980,30.616865
-,rasio_kunjungan (kategori),Demonstrasi data leakage (tidak diperingkat),3,1.515441,0.000000,1.515441,100.000000
