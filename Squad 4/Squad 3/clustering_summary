@@ -1,6 +1,0 @@
-cluster_id,k,label_cluster,dipilih,jumlah_hari,rata_wni,rata_wna,rata_total,rata_kuota,rata_rasio,persen_hari,persen_weekend,centroid_z_kunjungan_wni,centroid_z_kunjungan_wna,centroid_z_kuota_harian,centroid_z_rasio_kunjungan,n_sepi,n_sedang,n_padat,deskripsi
-0,2,Relatif Sepi,Tidak (pembanding),72,119.0139,52.4722,171.4861,332.6389,0.5299,60.0000,5.5556,-0.6611,-0.4701,-0.4720,-0.4995,34,35,3,"rata-rata rasio 53% dari kuota; volume kunjungan terendah, kuota terendah; 6% harinya weekend"
-1,2,Relatif Ramai,Tidak (pembanding),48,268.3958,77.0625,345.4583,461.4583,0.7817,40.0000,62.5000,0.9916,0.7051,0.7081,0.7492,2,22,24,"rata-rata rasio 78% dari kuota; volume kunjungan tertinggi, kuota tertinggi; 62% harinya weekend"
-1,3,Sepi,Ya,57,108.1754,50.1579,158.3333,335.0877,0.4796,47.5000,3.5088,-0.7810,-0.5807,-0.4496,-0.7487,32,25,0,"rata-rata rasio 48% dari kuota; volume kunjungan terendah, kuota menengah; 4% harinya weekend"
-2,3,Sedang,Ya,32,292.0312,74.6875,366.7188,543.7500,0.6847,26.6667,100.0000,1.2531,0.5916,1.4619,0.2680,4,19,9,"rata-rata rasio 68% dari kuota; volume kunjungan tertinggi, kuota tertinggi; 100% harinya weekend"
-0,3,Ramai,Ya,31,191.6452,71.8710,263.5161,309.6774,0.8525,25.8333,0.0000,0.1425,0.4570,-0.6824,1.1001,0,13,18,"rata-rata rasio 85% dari kuota; volume kunjungan menengah, kuota terendah; 0% harinya weekend"
