@@ -1,0 +1,10 @@
+{
+  "name": "inventory-lock-demo-frontend",
+  "version": "1.0.0",
+  "description": "Frontend demo simulasi Inventory Locking 15 menit Issue #30 (Squad 5)",
+  "main": "pages/inventory-lock-demo.jsx",
+  "scripts": {
+    "start": "serve ."
+  },
+  "dependencies": {}
+}
