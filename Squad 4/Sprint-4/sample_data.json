@@ -1,0 +1,26 @@
+{
+  "destinations": [
+    { "id": 1, "name": "Candi Borobudur", "daily_quota": { "2026-12-22": 40, "2026-12-23": 0 } },
+    { "id": 2, "name": "Keraton Yogyakarta", "daily_quota": { "2026-12-22": 100, "2026-12-23": 100 } }
+  ],
+  "lodgings": [
+    { "id": 1, "name": "Homestay Desa Wisata Candirejo", "rooms": { "2026-12-22": 5, "2026-12-23": 1 } }
+  ],
+  "fleets": [
+    { "id": 1, "name": "Minibus Hiace", "capacity": 12, "units": { "2026-12-22": 2, "2026-12-23": 2 } }
+  ],
+  "package": {
+    "id": 1,
+    "name": "Paket Jogja 2 Hari 1 Malam",
+    "trip_type": "open",
+    "booked_pax": 0,
+    "max_pax": 10,
+    "items": [
+      { "type": "destination", "ref_id": 1, "day": 1 },
+      { "type": "destination", "ref_id": 2, "day": 2 },
+      { "type": "lodging", "ref_id": 1, "day": 1, "quantity": 3 },
+      { "type": "fleet", "ref_id": 1, "day": 1, "quantity": 1 },
+      { "type": "fleet", "ref_id": 1, "day": 2, "quantity": 1 }
+    ]
+  }
+}
