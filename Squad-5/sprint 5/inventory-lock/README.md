@@ -81,7 +81,7 @@ inventory-lock/
 └── frontend/
     ├── package.json
     └── pages/
-        └── inventory-lock-demo.jsx        (George)
+        └── inventory-lock-demo.html        (George)
 ```
 
 ---

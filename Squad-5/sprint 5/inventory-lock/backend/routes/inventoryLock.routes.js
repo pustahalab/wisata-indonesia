@@ -1,25 +1,30 @@
 "use strict";
 
 /**
- * File: backend/routes/inventoryLock.routes.js
- * Tanggung Jawab: George Blaciano Kunemara Putra
- * Deskripsi: Daftar endpoint API untuk Inventory Locking 15 menit.
+  File: backend/routes/inventoryLock.routes.js
+  Tanggung Jawab: George Blaciano Kunemara Putra
+  Deskripsi: Daftar endpoint API untuk Inventory Locking 15 menit.
  */
 
 const express = require("express");
 const {
-  getInventory,
-  acquireInventoryLock,
-  confirmInventory,
-  releaseInventory,
+  createInventoryLockController,
 } = require("../controllers/inventoryLock.controller");
 
-const router = express.Router();
+function createInventoryLockRouter(inventoryService) {
+  const router = express.Router();
+  const controller = createInventoryLockController(inventoryService);
 
-// TODO (George): Lengkapi / sesuaikan endpoint jika ada tambahan parameter monitoring
-router.get("/", getInventory);
-router.post("/lock", acquireInventoryLock);
-router.post("/confirm", confirmInventory);
-router.post("/release", releaseInventory);
+  router.get("/", controller.getInventory);
+  router.get("/locks", controller.getActiveLocks);
+  router.post("/lock", controller.acquireInventoryLock);
+  router.post("/confirm", controller.confirmInventory);
+  router.post("/release", controller.releaseInventory);
 
-module.exports = router;
+  return router;
+}
+
+const defaultRouter = createInventoryLockRouter();
+defaultRouter.createInventoryLockRouter = createInventoryLockRouter;
+
+module.exports = defaultRouter;

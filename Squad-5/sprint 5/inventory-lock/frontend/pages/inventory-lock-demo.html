@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Demo Inventory Locking 15 Menit (Redlock) - NusantaraGo</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+      body {
+        font-family:
+          system-ui,
+          -apple-system,
+          sans-serif;
+        margin: 0;
+        background: #f5f5f5;
+        color: #1a1a1a;
+      }
+      .container {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 6px;
+      }
+      h2 {
+        font-size: 17px;
+        margin: 0 0 12px;
+      }
+      .subtitle {
+        color: #555;
+        margin-bottom: 20px;
+        font-size: 14px;
+      }
+      .card {
+        background: #fff;
+        border-radius: 8px;
+        padding: 20px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        margin-bottom: 18px;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: 16px;
+      }
+      .btn {
+        background: #1a1a1a;
+        color: #fff;
+        border: none;
+        padding: 8px 14px;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 13px;
+        margin-right: 8px;
+        margin-top: 6px;
+      }
+      .btn:hover {
+        background: #333;
+      }
+      .btn-success {
+        background: #157347;
+      }
+      .btn-success:hover {
+        background: #115c39;
+      }
+      .btn-danger {
+        background: #b02a37;
+      }
+      .btn-danger:hover {
+        background: #8f222c;
+      }
+      .btn-secondary {
+        background: #e5e5e5;
+        color: #1a1a1a;
+      }
+      .btn-secondary:hover {
+        background: #d4d4d4;
+      }
+      .btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 10px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px;
+        border-bottom: 1px solid #e5e5e5;
+        font-size: 13px;
+      }
+      th {
+        background: #f9f9f9;
+        font-weight: 600;
+      }
+      .badge {
+        display: inline-block;
+        padding: 3px 8px;
+        border-radius: 4px;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .badge-ok {
+        background: #d4edda;
+        color: #155724;
+      }
+      .badge-warn {
+        background: #fff3cd;
+        color: #856404;
+      }
+      .badge-err {
+        background: #f8d7da;
+        color: #721c24;
+      }
+      .timer {
+        font-family: ui-monospace, monospace;
+        font-size: 20px;
+        font-weight: 700;
+        color: #0d6efd;
+        margin: 8px 0;
+      }
+      .meta {
+        font-size: 12px;
+        color: #555;
+        word-break: break-all;
+        margin: 4px 0;
+      }
+      .log-box {
+        background: #141414;
+        color: #e2e8f0;
+        border-radius: 6px;
+        padding: 12px;
+        max-height: 220px;
+        overflow-y: auto;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      select {
+        padding: 7px 10px;
+        border: 1px solid #ccc;
+        border-radius: 5px;
+        font-size: 13px;
+        min-width: 280px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="text/babel">
+      const { useState, useEffect } = React;
+
+      const API_ROOT = "http://localhost:3003";
+      const API_BASE = `${API_ROOT}/api/v1/inventory`;
+
+      function formatCountdown(expiresAtIso, nowMs) {
+        if (!expiresAtIso) return "00:00";
+        const remainingSec = Math.max(
+          0,
+          Math.floor((new Date(expiresAtIso).getTime() - nowMs) / 1000),
+        );
+        const minutes = String(Math.floor(remainingSec / 60)).padStart(2, "0");
+        const seconds = String(remainingSec % 60).padStart(2, "0");
+        return `${minutes}:${seconds}`;
+      }
+
+      function TouristLockCard({
+        label,
+        userId,
+        selectedItem,
+        activeReservation,
+        nowMs,
+        onLock,
+        onConfirm,
+        onRelease,
+      }) {
+        const lockInfo = activeReservation?.locks?.[0];
+        return (
+          <div className="card">
+            <h2>
+              {label} (<code>{userId}</code>)
+            </h2>
+            {!activeReservation ? (
+              <div>
+                <p className="meta">Belum memegang lock inventory.</p>
+                <button
+                  className="btn"
+                  disabled={!selectedItem}
+                  onClick={() => onLock(userId)}
+                >
+                  Kunci Stok 15 Menit (POST /lock)
+                </button>
+              </div>
+            ) : (
+              <div>
+                <span className="badge badge-warn">LOCK AKTIF</span>
+                <div className="timer">
+                  Sisa Waktu:{" "}
+                  {formatCountdown(activeReservation.expiresAt, nowMs)}
+                </div>
+                <div className="meta">
+                  <strong>Reservation ID:</strong>{" "}
+                  {activeReservation.reservationId}
+                </div>
+                <div className="meta">
+                  <strong>Key:</strong> {lockInfo?.key || "-"}
+                </div>
+                <div className="meta">
+                  <strong>Lock Token:</strong> {lockInfo?.lockToken || "-"}
+                </div>
+                <div>
+                  <button
+                    className="btn btn-success"
+                    onClick={() => onConfirm(userId, activeReservation)}
+                  >
+                    Konfirmasi Bayar (POST /confirm)
+                  </button>
+                  <button
+                    className="btn btn-danger"
+                    onClick={() => onRelease(userId, activeReservation)}
+                  >
+                    Batalkan &amp; Lepas Lock (POST /release)
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      function InventoryLockDemo() {
+        const [health, setHealth] = useState(null);
+        const [items, setItems] = useState([]);
+        const [activeLocks, setActiveLocks] = useState([]);
+        const [selectedIndex, setSelectedIndex] = useState(0);
+        const [reservations, setReservations] = useState({
+          "USR-WISATAWAN-A": null,
+          "USR-WISATAWAN-B": null,
+        });
+        const [logs, setLogs] = useState([]);
+        const [nowMs, setNowMs] = useState(Date.now());
+
+        const appendLog = (text) => {
+          const time = new Date().toLocaleTimeString("id-ID");
+          setLogs((prev) => [`[${time}] ${text}`, ...prev].slice(0, 25));
+        };
+
+        const fetchState = async () => {
+          try {
+            const [healthRes, invRes] = await Promise.all([
+              fetch(`${API_ROOT}/health`),
+              fetch(`${API_BASE}`),
+            ]);
+            if (healthRes.ok) {
+              setHealth(await healthRes.json());
+            }
+            if (invRes.ok) {
+              const invJson = await invRes.json();
+              setItems(invJson.data?.items || []);
+              setActiveLocks(invJson.data?.activeLocks || []);
+            }
+          } catch (err) {
+            appendLog(
+              `Gagal terhubung ke backend (${API_ROOT}): ${err.message}`,
+            );
+          }
+        };
+
+        useEffect(() => {
+          fetchState();
+          const timer = setInterval(() => setNowMs(Date.now()), 1000);
+          return () => clearInterval(timer);
+        }, []);
+
+        const selectedItem = items[selectedIndex] || null;
+
+        const handleLock = async (userId) => {
+          if (!selectedItem) return;
+          try {
+            const res = await fetch(`${API_BASE}/lock`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                userId,
+                items: [
+                  {
+                    itemType: selectedItem.itemType,
+                    itemId: selectedItem.itemId,
+                    date: selectedItem.date,
+                    quantity: 1,
+                  },
+                ],
+              }),
+            });
+            const json = await res.json();
+            if (res.ok) {
+              setReservations((prev) => ({ ...prev, [userId]: json.data }));
+              appendLog(
+                `201 CREATED (${userId}): Kunci berhasil diperoleh (${json.data.reservationId})`,
+              );
+            } else {
+              appendLog(`${res.status} (${userId}): ${json.message}`);
+            }
+            fetchState();
+          } catch (err) {
+            appendLog(`Error lock (${userId}): ${err.message}`);
+          }
+        };
+
+        const handleConfirm = async (userId, reservation) => {
+          const lockTokens = (reservation.locks || []).map((l) => l.lockToken);
+          try {
+            const res = await fetch(`${API_BASE}/confirm`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                reservationId: reservation.reservationId,
+                lockTokens,
+              }),
+            });
+            const json = await res.json();
+            appendLog(`${res.status} CONFIRM (${userId}): ${json.message}`);
+            if (res.ok) {
+              setReservations((prev) => ({ ...prev, [userId]: null }));
+            }
+            fetchState();
+          } catch (err) {
+            appendLog(`Error confirm (${userId}): ${err.message}`);
+          }
+        };
+
+        const handleRelease = async (userId, reservation) => {
+          const lockTokens = (reservation.locks || []).map((l) => l.lockToken);
+          try {
+            const res = await fetch(`${API_BASE}/release`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                reservationId: reservation.reservationId,
+                lockTokens,
+              }),
+            });
+            const json = await res.json();
+            appendLog(`${res.status} RELEASE (${userId}): ${json.message}`);
+            if (res.ok) {
+              setReservations((prev) => ({ ...prev, [userId]: null }));
+            }
+            fetchState();
+          } catch (err) {
+            appendLog(`Error release (${userId}): ${err.message}`);
+          }
+        };
+
+        const handleSimulateRace = async () => {
+          if (!selectedItem) return;
+          appendLog(
+            `Memulai simulasi Race Condition: 5 request serentak untuk ${selectedItem.itemId}...`,
+          );
+          const reqs = Array.from({ length: 5 }, (_, idx) =>
+            fetch(`${API_BASE}/lock`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                userId: `USR-RACE-${idx + 1}`,
+                items: [
+                  {
+                    itemType: selectedItem.itemType,
+                    itemId: selectedItem.itemId,
+                    date: selectedItem.date,
+                    quantity: 1,
+                  },
+                ],
+              }),
+            }).then(async (r) => ({ status: r.status, json: await r.json() })),
+          );
+          const results = await Promise.all(reqs);
+          const okCount = results.filter((r) => r.status === 201).length;
+          const conflictCount = results.filter((r) => r.status === 409).length;
+          appendLog(
+            `Hasil Race Condition: ${okCount} berhasil (201 Created), ${conflictCount} ditolak (409 Conflict).`,
+          );
+          fetchState();
+        };
+
+        return (
+          <div className="container">
+            <h1>Simulasi Inventory Locking 15 Menit (Issue #30)</h1>
+            <p className="subtitle">
+              Squad 5 · George &amp; Rafael · Endpoint: <code>{API_BASE}</code>{" "}
+              · Mode:{" "}
+              <strong>
+                {health ? health.redlockMode : "menunggu koneksi..."}
+              </strong>
+            </p>
+
+            <div className="card">
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                }}
+              >
+                <h2>
+                  Daftar Kuota Inventory &amp; Status Lock Aktif (
+                  {activeLocks.length})
+                </h2>
+                <div>
+                  <button className="btn btn-secondary" onClick={fetchState}>
+                    Segarkan Data
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={!selectedItem}
+                    onClick={handleSimulateRace}
+                  >
+                    Uji Race Condition (5 User Serentak)
+                  </button>
+                </div>
+              </div>
+
+              {items.length > 0 && (
+                <div style={{ margin: "10px 0" }}>
+                  <label style={{ fontSize: "13px", marginRight: "8px" }}>
+                    Item Uji:
+                  </label>
+                  <select
+                    value={selectedIndex}
+                    onChange={(e) => setSelectedIndex(Number(e.target.value))}
+                  >
+                    {items.map((item, idx) => (
+                      <option
+                        key={`${item.itemType}-${item.itemId}-${item.date}`}
+                        value={idx}
+                      >
+                        {item.itemName || item.itemId} ({item.date}) — Sisa:{" "}
+                        {item.remainingQuota}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tipe</th>
+                    <th>ID Item</th>
+                    <th>Nama</th>
+                    <th>Tanggal</th>
+                    <th>Total</th>
+                    <th>Terjual</th>
+                    <th>Sisa</th>
+                    <th>Status Lock</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan="8"
+                        style={{ textAlign: "center", color: "#666" }}
+                      >
+                        Belum ada data inventory atau backend port 3003 belum
+                        aktif.
+                      </td>
+                    </tr>
+                  ) : (
+                    items.map((item) => {
+                      const key = `lock:inventory:${item.itemType}:${item.itemId}:${item.date}`;
+                      const isLocked = activeLocks.some((l) => l.key === key);
+                      return (
+                        <tr key={key}>
+                          <td>{item.itemType}</td>
+                          <td>
+                            <code>{item.itemId}</code>
+                          </td>
+                          <td>{item.itemName || "-"}</td>
+                          <td>{item.date}</td>
+                          <td>{item.totalQuota}</td>
+                          <td>{item.soldQuota}</td>
+                          <td>
+                            <strong>{item.remainingQuota}</strong>
+                          </td>
+                          <td>
+                            {isLocked ? (
+                              <span className="badge badge-warn">
+                                TERKUNCI (15 MNT)
+                              </span>
+                            ) : item.remainingQuota > 0 ? (
+                              <span className="badge badge-ok">TERSEDIA</span>
+                            ) : (
+                              <span className="badge badge-err">HABIS</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid-2">
+              <TouristLockCard
+                label="Wisatawan A"
+                userId="USR-WISATAWAN-A"
+                selectedItem={selectedItem}
+                activeReservation={reservations["USR-WISATAWAN-A"]}
+                nowMs={nowMs}
+                onLock={handleLock}
+                onConfirm={handleConfirm}
+                onRelease={handleRelease}
+              />
+              <TouristLockCard
+                label="Wisatawan B"
+                userId="USR-WISATAWAN-B"
+                selectedItem={selectedItem}
+                activeReservation={reservations["USR-WISATAWAN-B"]}
+                nowMs={nowMs}
+                onLock={handleLock}
+                onConfirm={handleConfirm}
+                onRelease={handleRelease}
+              />
+            </div>
+
+            <div className="card">
+              <h2>Log Aktivitas Simulasi API</h2>
+              <div className="log-box">
+                {logs.length === 0
+                  ? "Belum ada aktivitas."
+                  : logs.map((line, i) => <div key={i}>{line}</div>)}
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById("root")).render(
+        <InventoryLockDemo />,
+      );
+    </script>
+  </body>
+</html>
