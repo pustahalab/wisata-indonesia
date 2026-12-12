@@ -34,6 +34,7 @@
 - Penginapan, kendaraan, dan pemesanan memakai data tiruan. Server proximity (#21) sudah tersedia, tetapi penyambungannya ke aplikasi belum dikerjakan.
 - Subtotal belum menghitung jumlah malam (penginapan) atau hari (kendaraan).
 - Pemesanan belum benar-benar tersimpan di server.
+- Langkah 10 (tanggal yang sudah lewat) hanya bisa dicoba karena `demoAllowPastDates = true` di `cart_screen.dart`. Nilainya harus diubah ke `false` untuk rilis.
 
 ## Rencana cadangan
 
