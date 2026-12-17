@@ -1,4 +1,5 @@
 import '../../../../data/repositories/trip_api.dart';
+import '../../../core/perf_log.dart';
 
 /// Satu paket wisata yang memuat sebuah destinasi (bentuknya mengikuti
 /// respons `GET /api/v1/destinations/search` dari Sprint 4).
@@ -140,7 +141,9 @@ class ApiDestinationSearch implements DestinationSearch {
 
   @override
   Future<List<DestinationResult>> search(String query) async {
+    PerfLog.start('api-search');
     final page = await api.searchDestinations(query);
+    PerfLog.stop('api-search');
     return page.data
         .map(
           (d) => DestinationResult(

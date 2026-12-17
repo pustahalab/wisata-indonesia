@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'data/api_config.dart';
 import 'data/repositories/trip_api.dart';
+import 'ui/core/perf_log.dart';
 import 'ui/features/cart/view_models/cart_controller.dart';
 import 'ui/features/trip/view_models/destination_search.dart';
 import 'ui/features/trip/views/trip_home_screen.dart';
@@ -35,7 +36,9 @@ class _NusantaraGoAppState extends State<NusantaraGoApp> {
   @override
   void initState() {
     super.initState();
-    _cart.load(); // baca keranjang yang tersimpan
+    PerfLog.start('keranjang-load');
+    _cart.load().then((_) => PerfLog.stopAfterFrame('keranjang-load'));
+    // baca keranjang yang tersimpan
   }
 
   @override

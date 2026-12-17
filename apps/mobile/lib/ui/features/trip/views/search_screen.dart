@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../data/repositories/trip_api.dart';
 import '../../../../domain/models/cart_item.dart';
 import '../../../core/format.dart';
+import '../../../core/perf_log.dart';
 import '../../cart/view_models/cart_controller.dart';
 import '../../cart/views/add_to_cart.dart';
 import '../view_models/destination_search.dart';
@@ -30,7 +31,12 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final _controller = TextEditingController();
   Timer? _debounce;
-  late Future<List<DestinationResult>> _future = widget.search.search('');
+  late Future<List<DestinationResult>> _future = _firstSearch();
+
+  Future<List<DestinationResult>> _firstSearch() {
+    PerfLog.start('telusur');
+    return widget.search.search('');
+  }
 
   @override
   void dispose() {
@@ -111,6 +117,7 @@ class _SearchScreenState extends State<SearchScreen> {
               if (results.isEmpty) {
                 return const Center(child: Text('Tidak ada hasil'));
               }
+              PerfLog.stopAfterFrame('telusur');
               return ListView.builder(
                 itemCount: results.length,
                 itemBuilder: (context, i) => _ResultCard(

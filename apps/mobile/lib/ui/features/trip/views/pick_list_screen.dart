@@ -4,6 +4,7 @@ import '../../../../data/repositories/trip_api.dart';
 import '../../../../domain/models/cart_item.dart';
 import '../../../../domain/models/proximity.dart';
 import '../../../core/format.dart';
+import '../../../core/perf_log.dart';
 import '../../cart/view_models/cart_controller.dart';
 import '../../cart/views/add_to_cart.dart';
 
@@ -68,11 +69,15 @@ class _PickListScreenState extends State<PickListScreen> {
   late Future<List<TripOption>> _future = _load();
 
   Future<List<TripOption>> _load() async {
+    final label = widget.type.name;
+    PerfLog.start('terdekat-$label');
+    PerfLog.start('api-terdekat-$label');
     if (widget.type == CartItemType.accommodation) {
       final r = await widget.api.proximity(
         widget.destinationId,
         type: 'accommodation',
       );
+      PerfLog.stop('api-terdekat-$label');
       final options = r.accommodations.map(_fromStay).toList();
       // Yang tersedia di atas, yang habis di bawah.
       return [
@@ -84,6 +89,7 @@ class _PickListScreenState extends State<PickListScreen> {
       widget.destinationId,
       type: 'transport',
     );
+    PerfLog.stop('api-terdekat-$label');
     return r.transports.map(_fromTransport).toList();
   }
 
@@ -168,6 +174,7 @@ class _PickListScreenState extends State<PickListScreen> {
         if (options.isEmpty) {
           return const Center(child: Text('Belum ada data di sekitar sini'));
         }
+        PerfLog.stopAfterFrame('terdekat-${widget.type.name}');
         return ListView.separated(
           itemCount: options.length,
           separatorBuilder: (_, _) => const Divider(height: 1),
