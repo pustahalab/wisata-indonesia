@@ -1,0 +1,217 @@
+﻿== nearby: Tugu 5 km
+                                                                                                 QUERY PLAN                                                                                                  
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=8.107..8.111 rows=20 loops=1)
+   Buffers: shared hit=97
+   ->  Sort (actual time=8.106..8.108 rows=20 loops=1)
+         Sort Key: (st_distance((d.coordinates)::geography, '0101000020E610000001C11C3D7E975B40FDD98F1491211FC0'::geography, true)), d.id
+         Sort Method: top-N heapsort  Memory: 29kB
+         Buffers: shared hit=97
+         ->  Bitmap Heap Scan on destinations d (actual time=7.609..8.048 rows=114 loops=1)
+               Filter: ((status = 'approved'::destination_status) AND st_dwithin((coordinates)::geography, '0101000020E610000001C11C3D7E975B40FDD98F1491211FC0'::geography, '5000'::double precision, true))
+               Rows Removed by Filter: 91
+               Heap Blocks: exact=23
+               Buffers: shared hit=91
+               ->  Bitmap Index Scan on idx_destinations_geography_gist (actual time=0.108..0.109 rows=205 loops=1)
+                     Index Cond: ((coordinates)::geography && _st_expand('0101000020E610000001C11C3D7E975B40FDD98F1491211FC0'::geography, '5000'::double precision))
+                     Buffers: shared hit=7
+ Planning:
+   Buffers: shared hit=371
+ Planning Time: 8.351 ms
+ Execution Time: 8.232 ms
+(18 rows)
+
+== pencarian: tanpa kata kunci
+                                                                                                                                               QUERY PLAN                                                                                                                                               
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=27.619..27.626 rows=20 loops=1)
+   Buffers: shared hit=14027
+   ->  Sort (actual time=27.618..27.623 rows=20 loops=1)
+         Sort Key: (CASE CASE WHEN (r.skor IS NULL) THEN 'BELUM_DINILAI'::text WHEN (r.skor >= 0.5) THEN 'PRIORITAS'::text ELSE 'TIDAK_DITONJOLKAN'::text END WHEN 'PRIORITAS'::text THEN 0 WHEN 'BELUM_DINILAI'::text THEN 1 ELSE 2 END), r.skor DESC NULLS LAST, d.rating_avg DESC NULLS LAST, d.name
+         Sort Method: top-N heapsort  Memory: 36kB
+         Buffers: shared hit=14027
+         ->  WindowAgg (actual time=25.166..26.251 rows=3999 loops=1)
+               Buffers: shared hit=14018
+               ->  Nested Loop Left Join (actual time=0.923..23.164 rows=3999 loops=1)
+                     Buffers: shared hit=14018
+                     ->  Hash Left Join (actual time=0.881..3.062 rows=3999 loops=1)
+                           Hash Cond: (d.id = r.destination_id)
+                           Buffers: shared hit=161
+                           ->  Seq Scan on destinations d (actual time=0.005..1.151 rows=3999 loops=1)
+                                 Filter: (status = 'approved'::destination_status)
+                                 Rows Removed by Filter: 1018
+                                 Buffers: shared hit=128
+                           ->  Hash (actual time=0.827..0.828 rows=3474 loops=1)
+                                 Buckets: 4096  Batches: 1  Memory Usage: 263kB
+                                 Buffers: shared hit=33
+                                 ->  Seq Scan on destination_rekomendasi r (actual time=0.006..0.329 rows=3474 loops=1)
+                                       Buffers: shared hit=33
+                     ->  Aggregate (actual time=0.005..0.005 rows=1 loops=3999)
+                           Buffers: shared hit=13857
+                           ->  Sort (actual time=0.003..0.003 rows=0 loops=3999)
+                                 Sort Key: tp.base_price, tp.title
+                                 Sort Method: quicksort  Memory: 25kB
+                                 Buffers: shared hit=13857
+                                 ->  Unique (actual time=0.003..0.003 rows=0 loops=3999)
+                                       Buffers: shared hit=13857
+                                       ->  Sort (actual time=0.003..0.003 rows=0 loops=3999)
+                                             Sort Key: tp.id, tp.title, tp.package_type, tp.duration_days, tp.min_pax, tp.max_pax, tp.base_price, pa.business_name
+                                             Sort Method: quicksort  Memory: 25kB
+                                             Buffers: shared hit=13857
+                                             ->  Nested Loop Left Join (actual time=0.001..0.002 rows=0 loops=3999)
+                                                   Buffers: shared hit=13857
+                                                   ->  Nested Loop (actual time=0.001..0.001 rows=0 loops=3999)
+                                                         Buffers: shared hit=11901
+                                                         ->  Index Scan using idx_package_items_destination on package_items pi (actual time=0.001..0.001 rows=0 loops=3999)
+                                                               Index Cond: (destination_id = d.id)
+                                                               Filter: ((item_type)::text = 'destination'::text)
+                                                               Buffers: shared hit=8967
+                                                         ->  Index Scan using tour_packages_pkey on tour_packages tp (actual time=0.001..0.001 rows=1 loops=978)
+                                                               Index Cond: (id = pi.package_id)
+                                                               Buffers: shared hit=2934
+                                                   ->  Index Scan using partners_pkey on partners pa (actual time=0.000..0.000 rows=1 loops=978)
+                                                         Index Cond: (id = tp.partner_id)
+                                                         Buffers: shared hit=1956
+ Planning:
+   Buffers: shared hit=260
+ Planning Time: 1.099 ms
+ Execution Time: 27.769 ms
+(52 rows)
+
+== pencarian: q=pantai
+                                                                                                                                               QUERY PLAN                                                                                                                                               
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=5.857..5.862 rows=20 loops=1)
+   Buffers: shared hit=1597
+   ->  Sort (actual time=5.856..5.859 rows=20 loops=1)
+         Sort Key: (CASE CASE WHEN (r.skor IS NULL) THEN 'BELUM_DINILAI'::text WHEN (r.skor >= 0.5) THEN 'PRIORITAS'::text ELSE 'TIDAK_DITONJOLKAN'::text END WHEN 'PRIORITAS'::text THEN 0 WHEN 'BELUM_DINILAI'::text THEN 1 ELSE 2 END), r.skor DESC NULLS LAST, d.rating_avg DESC NULLS LAST, d.name
+         Sort Method: top-N heapsort  Memory: 36kB
+         Buffers: shared hit=1597
+         ->  WindowAgg (actual time=5.548..5.684 rows=401 loops=1)
+               Buffers: shared hit=1597
+               ->  Nested Loop Left Join (actual time=0.707..5.395 rows=401 loops=1)
+                     Buffers: shared hit=1597
+                     ->  Hash Left Join (actual time=0.684..3.215 rows=401 loops=1)
+                           Hash Cond: (d.id = r.destination_id)
+                           Buffers: shared hit=161
+                           ->  Seq Scan on destinations d (actual time=0.012..2.448 rows=401 loops=1)
+                                 Filter: (((name)::text ~~* '%pantai%'::text) AND (status = 'approved'::destination_status))
+                                 Rows Removed by Filter: 4616
+                                 Buffers: shared hit=128
+                           ->  Hash (actual time=0.660..0.661 rows=3474 loops=1)
+                                 Buckets: 4096  Batches: 1  Memory Usage: 263kB
+                                 Buffers: shared hit=33
+                                 ->  Seq Scan on destination_rekomendasi r (actual time=0.002..0.258 rows=3474 loops=1)
+                                       Buffers: shared hit=33
+                     ->  Aggregate (actual time=0.005..0.005 rows=1 loops=401)
+                           Buffers: shared hit=1436
+                           ->  Sort (actual time=0.004..0.004 rows=0 loops=401)
+                                 Sort Key: tp.base_price, tp.title
+                                 Sort Method: quicksort  Memory: 25kB
+                                 Buffers: shared hit=1436
+                                 ->  Unique (actual time=0.003..0.003 rows=0 loops=401)
+                                       Buffers: shared hit=1436
+                                       ->  Sort (actual time=0.003..0.003 rows=0 loops=401)
+                                             Sort Key: tp.id, tp.title, tp.package_type, tp.duration_days, tp.min_pax, tp.max_pax, tp.base_price, pa.business_name
+                                             Sort Method: quicksort  Memory: 25kB
+                                             Buffers: shared hit=1436
+                                             ->  Nested Loop Left Join (actual time=0.001..0.002 rows=0 loops=401)
+                                                   Buffers: shared hit=1436
+                                                   ->  Nested Loop (actual time=0.001..0.001 rows=0 loops=401)
+                                                         Buffers: shared hit=1224
+                                                         ->  Index Scan using idx_package_items_destination on package_items pi (actual time=0.001..0.001 rows=0 loops=401)
+                                                               Index Cond: (destination_id = d.id)
+                                                               Filter: ((item_type)::text = 'destination'::text)
+                                                               Buffers: shared hit=906
+                                                         ->  Index Scan using tour_packages_pkey on tour_packages tp (actual time=0.001..0.001 rows=1 loops=106)
+                                                               Index Cond: (id = pi.package_id)
+                                                               Buffers: shared hit=318
+                                                   ->  Index Scan using partners_pkey on partners pa (actual time=0.000..0.000 rows=1 loops=106)
+                                                         Index Cond: (id = tp.partner_id)
+                                                         Buffers: shared hit=212
+ Planning:
+   Buffers: shared hit=24
+ Planning Time: 0.801 ms
+ Execution Time: 5.922 ms
+(52 rows)
+
+== proximity: cari destinasi
+                                            QUERY PLAN                                            
+--------------------------------------------------------------------------------------------------
+ Index Scan using destinations_slug_key on destinations (actual time=0.009..0.010 rows=1 loops=1)
+   Index Cond: ((slug)::text = 'tugu-yogyakarta'::text)
+   Filter: (status = 'approved'::destination_status)
+   Buffers: shared hit=3
+ Planning Time: 0.050 ms
+ Execution Time: 0.018 ms
+(6 rows)
+
+== proximity: penginapan 5 km
+                                                                                                           QUERY PLAN                                                                                                            
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=2.425..2.428 rows=10 loops=1)
+   Buffers: shared hit=795
+   InitPlan 1 (returns $0)
+     ->  Index Scan using destinations_slug_key on destinations destinations_1 (actual time=0.006..0.006 rows=1 loops=1)
+           Index Cond: ((slug)::text = 'tugu-yogyakarta'::text)
+           Buffers: shared hit=3
+   ->  Sort (actual time=2.424..2.426 rows=10 loops=1)
+         Sort Key: (st_distance((st_setsrid(st_makepoint((a.longitude)::double precision, (a.latitude)::double precision), 4326))::geography, (destinations.coordinates)::geography, true)), a.accommodation_id
+         Sort Method: top-N heapsort  Memory: 29kB
+         Buffers: shared hit=795
+         ->  Nested Loop Left Join (actual time=0.082..2.332 rows=202 loops=1)
+               Buffers: shared hit=795
+               ->  Nested Loop (actual time=0.050..0.818 rows=202 loops=1)
+                     Buffers: shared hit=188
+                     ->  Index Scan using destinations_pkey on destinations (actual time=0.010..0.011 rows=1 loops=1)
+                           Index Cond: (id = $0)
+                           Buffers: shared hit=6
+                     ->  Index Scan using idx_accommodations_geog_gist on accommodations a (actual time=0.032..0.768 rows=202 loops=1)
+                           Index Cond: ((st_setsrid(st_makepoint((longitude)::double precision, (latitude)::double precision), 4326))::geography && _st_expand((destinations.coordinates)::geography, '5000'::double precision))
+                           Filter: st_dwithin((st_setsrid(st_makepoint((longitude)::double precision, (latitude)::double precision), 4326))::geography, (destinations.coordinates)::geography, '5000'::double precision, true)
+                           Rows Removed by Filter: 80
+                           Buffers: shared hit=182
+               ->  Aggregate (actual time=0.005..0.005 rows=1 loops=202)
+                     Buffers: shared hit=607
+                     ->  Bitmap Heap Scan on accommodation_rooms ar (actual time=0.003..0.004 rows=2 loops=202)
+                           Recheck Cond: (accommodation_id = a.accommodation_id)
+                           Heap Blocks: exact=203
+                           Buffers: shared hit=607
+                           ->  Bitmap Index Scan on uq_accommodation_room_type (actual time=0.002..0.002 rows=2 loops=202)
+                                 Index Cond: (accommodation_id = a.accommodation_id)
+                                 Buffers: shared hit=404
+ Planning:
+   Buffers: shared hit=111
+ Planning Time: 0.394 ms
+ Execution Time: 2.464 ms
+(35 rows)
+
+== proximity: transportasi 5 km
+                                                                                                        QUERY PLAN                                                                                                         
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.620..0.623 rows=10 loops=1)
+   Buffers: shared hit=69
+   InitPlan 1 (returns $0)
+     ->  Index Scan using destinations_slug_key on destinations destinations_1 (actual time=0.005..0.006 rows=1 loops=1)
+           Index Cond: ((slug)::text = 'tugu-yogyakarta'::text)
+           Buffers: shared hit=3
+   ->  Sort (actual time=0.620..0.621 rows=10 loops=1)
+         Sort Key: (st_distance((st_setsrid(st_makepoint((t.longitude)::double precision, (t.latitude)::double precision), 4326))::geography, (destinations.coordinates)::geography, true)), t.transport_id
+         Sort Method: top-N heapsort  Memory: 29kB
+         Buffers: shared hit=69
+         ->  Nested Loop (actual time=0.054..0.580 rows=109 loops=1)
+               Buffers: shared hit=69
+               ->  Index Scan using destinations_pkey on destinations (actual time=0.009..0.010 rows=1 loops=1)
+                     Index Cond: (id = $0)
+                     Buffers: shared hit=6
+               ->  Index Scan using idx_transport_services_geog_gist on transport_services t (actual time=0.032..0.344 rows=109 loops=1)
+                     Index Cond: ((st_setsrid(st_makepoint((longitude)::double precision, (latitude)::double precision), 4326))::geography && _st_expand((destinations.coordinates)::geography, '5000'::double precision))
+                     Filter: st_dwithin((st_setsrid(st_makepoint((longitude)::double precision, (latitude)::double precision), 4326))::geography, (destinations.coordinates)::geography, '5000'::double precision, true)
+                     Rows Removed by Filter: 37
+                     Buffers: shared hit=63
+ Planning:
+   Buffers: shared hit=73
+ Planning Time: 0.278 ms
+ Execution Time: 0.645 ms
+(24 rows)
+

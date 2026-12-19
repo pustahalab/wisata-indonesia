@@ -1,0 +1,70 @@
+{
+  "label": "demo-sebelum",
+  "waktu": "2026-12-19T08:56:59.349Z",
+  "hasil": [
+    {
+      "nama": "nearby Tugu 5 km",
+      "url": "/api/v1/destinations/nearby?lat=-7.78278&lng=110.36708&radius=5000&limit=20",
+      "dingin": [
+        76,
+        46,
+        48,
+        47,
+        47
+      ],
+      "dingin_median": 47.5,
+      "hangat_median": 1.7,
+      "hangat_p95": 2,
+      "bytes": 1016,
+      "gzip": "tidak"
+    },
+    {
+      "nama": "pencarian tanpa kata kunci",
+      "url": "/api/v1/destinations/search?limit=20",
+      "dingin": [
+        34,
+        35,
+        36,
+        37,
+        37
+      ],
+      "dingin_median": 35.7,
+      "hangat_median": 2.3,
+      "hangat_p95": 2.7,
+      "bytes": 5582,
+      "gzip": "tidak"
+    },
+    {
+      "nama": "pencarian q=pantai",
+      "url": "/api/v1/destinations/search?q=pantai&limit=20",
+      "dingin": [
+        37,
+        37,
+        34,
+        38,
+        36
+      ],
+      "dingin_median": 36.7,
+      "hangat_median": 2.2,
+      "hangat_p95": 2.8,
+      "bytes": 3333,
+      "gzip": "tidak"
+    },
+    {
+      "nama": "proximity Tugu 5 km",
+      "url": "/api/v1/destinations/tugu-yogyakarta/proximity?radius=5000",
+      "dingin": [
+        59,
+        57,
+        57,
+        60,
+        59
+      ],
+      "dingin_median": 58.9,
+      "hangat_median": 2.4,
+      "hangat_p95": 2.9,
+      "bytes": 1761,
+      "gzip": "tidak"
+    }
+  ]
+}
