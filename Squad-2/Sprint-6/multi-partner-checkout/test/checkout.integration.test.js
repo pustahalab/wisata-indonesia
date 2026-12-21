@@ -10,13 +10,16 @@ test('persists a checkout and its lines atomically in PostgreSQL', { skip: !enab
   const db = new Pool({ connectionString: process.env.DATABASE_URL });
   const key = `checkout-integration-${randomUUID()}`;
   let checkoutId;
-  const item = { type: 'ticket', itemId: '123e4567-e89b-42d3-a456-426614174000', quantity: 2, visitDate: '2099-02-10' };
+  const item = { item_type: 'ticket', ticket_id: 'aaaaaaaa-1111-4111-8111-111111111111', quantity: 2, visit_date: '2099-06-01' };
   const locks = {
-    acquire: async () => ({ reservationId: `test-${randomUUID()}`, lockTokens: [{ key: 'test', lockToken: 'test-token' }], expiresAt: '2099-02-10T12:00:00.000Z' }),
+    acquire: async () => ({ reservation_id: `test-${randomUUID()}`, lock_tokens: [{ key: 'test', lock_token: 'test-token' }], expires_at: '2099-02-10T12:00:00.000Z' }),
     release: async () => {},
     confirm: async () => {},
   };
-  const inventory = { validateAndReserve: async (_tx, items) => ({ success: true, items }) };
+  const inventory = { validateAndReserve: async (_tx, items) => ({
+    status: 'validated_and_locked',
+    items: items.map((line) => ({ item_type: 'ticket', item_reference_id: line.ticket_id, visit_date: line.visit_date, quantity: line.quantity })),
+  }) };
   try {
     const result = await new CheckoutService(db, inventory, locks, new LockTokenCrypto()).reserve(process.env.CHECKOUT_TEST_USER_ID, { idempotency_key: key, items: [item] });
     checkoutId = result.checkout_id;

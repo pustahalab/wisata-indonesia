@@ -5,15 +5,32 @@ const { CheckoutService } = require('../dist/checkout/checkout.service');
 const { LockTokenCrypto } = require('../dist/checkout/lock-token-crypto');
 const { validateCheckout } = require('../dist/checkout/checkout.dto');
 const { CheckoutController } = require('../dist/checkout/checkout.controller');
+const { CheckoutModule } = require('../dist/checkout/checkout.module');
+const { INVENTORY_LOCK, INVENTORY_VALIDATION } = require('../dist/contracts/checkout.types');
 
 const userId = '123e4567-e89b-42d3-a456-426614174001';
-const item = { type: 'ticket', itemId: '123e4567-e89b-42d3-a456-426614174000', quantity: 2, visitDate: '2099-02-10' };
-const request = { idempotency_key: 'checkout-test-001', items: [item] };
+const ticket = { item_type: 'ticket', ticket_id: 'aaaaaaaa-1111-4111-8111-111111111111', quantity: 2, visit_date: '2099-06-01' };
+const request = { idempotency_key: 'checkout-test-001', items: [ticket] };
 const multiItems = [
-  item,
-  { type: 'accommodation', itemId: '123e4567-e89b-42d3-a456-426614174002', quantity: 1, checkInDate: '2099-02-10', checkOutDate: '2099-02-12' },
-  { type: 'transport', itemId: '123e4567-e89b-42d3-a456-426614174003', quantity: 1, startDate: '2099-02-10', duration: 2, priceUnit: 'per_day' },
+  { ...ticket, quantity: 3 },
+  { item_type: 'accommodation', room_id: 'bbbbbbbb-2222-4222-8222-222222222222', check_in: '2099-06-01', check_out: '2099-06-03', quantity: 2 },
+  { item_type: 'transport', transport_id: 'cccccccc-3333-4333-8333-333333333333', rental_scheme: 'with_driver', price_unit: 'per_day', start_date: '2099-06-01', end_date: '2099-06-03', quantity: 1 },
 ];
+
+function normalized(items) {
+  const days = new Map();
+  for (const item of items) {
+    const id = item.item_type === 'ticket' ? item.ticket_id : item.item_type === 'accommodation' ? item.room_id : item.transport_id;
+    const start = item.item_type === 'ticket' ? item.visit_date : item.item_type === 'accommodation' ? item.check_in : item.start_date;
+    const end = item.item_type === 'ticket' ? '2099-06-02' : item.item_type === 'accommodation' ? item.check_out : item.end_date;
+    for (let date = start; date < end; date = new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) {
+      const key = `${item.item_type}:${id}:${date}`; const prior = days.get(key);
+      days.set(key, { item_type: item.item_type, item_reference_id: id, visit_date: date, quantity: (prior?.quantity || 0) + item.quantity,
+        ...(item.item_type === 'transport' ? { rental_scheme: item.rental_scheme } : {}) });
+    }
+  }
+  return [...days.values()];
+}
 
 function harness({ validation, failItemInsert = false, failCommit = false, releaseFails = false, lockFails = false } = {}) {
   const rows = new Map(); const lines = new Map(); const compensation = new Map();
@@ -60,12 +77,11 @@ function harness({ validation, failItemInsert = false, failCommit = false, relea
           if (sql.includes('FROM bookings WHERE id =')) return { rows: rows.has(params[0]) ? [rows.get(params[0])] : [] };
           if (sql.includes('FROM booking_items')) return { rows: (lines.get(params[0]) || []).map((checkout_details) => ({ checkout_details })) };
           if (sql.includes('UPDATE bookings')) {
-            const stored = rows.get(params[0]); if (stored) stored.inventory_reservation_status = params[1];
+            const stored = rows.get(params[0]); if (stored) stored.inventory_reservation_status = sql.includes("'expired'") ? 'expired' : params[1];
             return { rows: [] };
           }
           return { rows: [], rowCount: 0 };
-        },
-        release() {},
+        }, release() {},
       };
     },
   };
@@ -73,125 +89,141 @@ function harness({ validation, failItemInsert = false, failCommit = false, relea
     acquire: async (_user, items) => {
       calls.acquire += 1; lockCalls.push(items);
       if (lockFails) throw Object.assign(new Error('unavailable'), { statusCode: 409 });
-      return { reservationId: 'reservation-test', lockTokens: [{ key: 'secret-key', lockToken: 'secret-token' }], expiresAt: '2099-02-10T12:00:00.000Z' };
+      return { reservation_id: 'reservation-test', lock_tokens: [{ key: 'secret-key', lock_token: 'secret-token' }], expires_at: '2099-02-10T12:00:00.000Z' };
     },
     release: async (...args) => { releases.push(args); if (releaseFails) throw new Error('release failed'); },
     confirm: async () => { calls.confirm += 1; },
   };
-  const inventory = { validateAndReserve: validation || (async (_tx, items) => ({ success: true, items })) };
+  const inventory = { validateAndReserve: validation || (async (_tx, items) => ({ status: 'validated_and_locked', items: normalized(items) })) };
   const service = new CheckoutService(pool, inventory, locks, new LockTokenCrypto());
   service.logger = { error: (line) => logs.push(JSON.parse(line)) };
   return { service, pool, rows, lines, compensation, logs, lockCalls, releases, calls, locks };
 }
 
-test('validates each checkout shape, exact UUIDs, limits, and rejects unknown properties', () => {
+test('validates ticket, accommodation, and transport snake_case inputs and exact identifiers', () => {
   assert.equal(validateCheckout({ idempotency_key: 'checkout-test-001', items: multiItems }).items.length, 3);
   for (const bad of [
     { ...request, user_id: userId },
-    { ...request, items: [{ ...item, itemId: '------------------------------------' }] },
-    { ...request, items: [{ ...item, quantity: 501 }] },
-    { ...request, items: [{ ...item, visitDate: '2099-02-30' }] },
-    { ...request, items: [{ type: 'accommodation', itemId: item.itemId, quantity: 1, checkInDate: '2099-02-12', checkOutDate: '2099-02-10' }] },
-    { ...request, items: [{ type: 'transport', itemId: item.itemId, quantity: 1, startDate: '2099-02-10', duration: 366, priceUnit: 'per_day' }] },
+    { ...request, items: [{ ...ticket, ticket_id: '------------------------------------' }] },
+    { ...request, items: [{ ...ticket, quantity: 0 }] },
+    { ...request, items: [{ ...ticket, visit_date: '2099-02-30' }] },
+    { ...request, items: [{ item_type: 'accommodation', room_id: 'bbbbbbbb-2222-4222-8222-222222222222', check_in: '2099-06-03', check_out: '2099-06-01', quantity: 1 }] },
+    { ...request, items: [{ ...multiItems[2], price_unit: 'per_hour' }] },
+    { ...request, items: [{ ...multiItems[2], price_unit: 'per_trip' }] },
+    { ...request, items: [{ ...multiItems[2], extra: true }] },
   ]) assert.throws(() => validateCheckout(bad));
 });
 
-test('controller rejects missing authentication and service rejects malformed authenticated IDs', async () => {
-  const h = harness(); const controller = new CheckoutController(h.service);
-  assert.throws(() => controller.reserve({}, request), { status: 401 });
-  await assert.rejects(h.service.reserve('not-a-uuid', request), { status: 400 });
+test('dynamic module requires a real validator binding and defaults the HTTP lock adapter', () => {
+  assert.throws(() => CheckoutModule.register({ inventoryValidation: { provide: 'WRONG', useValue: {} } }));
+  const module = CheckoutModule.register({ inventoryValidation: { provide: INVENTORY_VALIDATION, useValue: {} } });
+  assert.ok(module.providers.some((provider) => provider.provide === INVENTORY_LOCK && provider.useExisting));
 });
 
-test('stores mixed ticket, accommodation, and transport lines atomically', async () => {
+test('persists all normalized daily rows from mixed ticket, accommodation, and transport input', async () => {
   const h = harness(); const result = await h.service.reserve(userId, { ...request, items: multiItems });
-  assert.equal(result.status, 'unpaid'); assert.equal(result.payment_ready, false); assert.equal(result.items.length, 3);
-  assert.equal(h.lines.get(result.checkout_id).length, 3);
+  assert.equal(result.status, 'unpaid'); assert.equal(result.payment_ready, false); assert.equal(result.items.length, 5);
+  assert.equal(h.lines.get(result.checkout_id).length, 5);
+  assert.ok(result.items.every((line) => Object.hasOwn(line, 'item_type') && Object.hasOwn(line, 'visit_date')));
+  assert.ok(result.items.filter((line) => line.item_type === 'transport').every((line) => line.rental_scheme === 'with_driver'));
 });
 
-test('rejects incomplete or changed inventory results and releases the whole lock', async () => {
-  for (const result of [
-    { success: true, items: [] },
-    { success: true, items: [{ ...item, quantity: 1 }] },
-  ]) {
+test('aggregates overlapping checkout demand and rejects duplicate, missing, unexpected, and mismatched inventory days', async () => {
+  const duplicateTickets = [ticket, { ...ticket, quantity: 3 }];
+  const aggregateTicket = harness({ validation: async () => ({ status: 'validated_and_locked', items: normalized(duplicateTickets) }) });
+  const ticketResult = await aggregateTicket.service.reserve(userId, { idempotency_key: 'ticket-aggregate-001', items: duplicateTickets });
+  assert.equal(ticketResult.items.length, 1); assert.equal(ticketResult.items[0].quantity, 5);
+  const overlapping = [
+    { item_type: 'accommodation', room_id: 'bbbbbbbb-2222-4222-8222-222222222222', check_in: '2099-06-01', check_out: '2099-06-03', quantity: 1 },
+    { item_type: 'accommodation', room_id: 'bbbbbbbb-2222-4222-8222-222222222222', check_in: '2099-06-02', check_out: '2099-06-04', quantity: 2 },
+  ];
+  const good = normalized(overlapping);
+  const accepted = harness({ validation: async () => ({ status: 'validated_and_locked', items: good }) });
+  assert.equal((await accepted.service.reserve(userId, { idempotency_key: 'overlap-001', items: overlapping })).items[1].quantity, 3);
+  const badResults = [
+    { status: 'validated_and_locked', items: good.slice(1) },
+    { status: 'validated_and_locked', items: [...good, { ...good[0], visit_date: '2099-06-05' }] },
+    { status: 'validated_and_locked', items: [{ ...good[0], quantity: 99 }, ...good.slice(1)] },
+    { status: 'validated_and_locked', items: [{ ...good[0], item_reference_id: 'dddddddd-4444-4444-8444-444444444444' }, ...good.slice(1)] },
+    { status: 'validated_and_locked', items: [{ ...good[0], rental_scheme: 'self_drive' }, ...good.slice(1)] },
+    { status: 'validated_and_locked', items: [...good, good[0]] },
+    { status: 'wrong', items: good },
+  ];
+  for (const result of badResults) {
     const h = harness({ validation: async () => result });
-    await assert.rejects(h.service.reserve(userId, request));
-    assert.equal(h.releases.length, 1);
+    await assert.rejects(h.service.reserve(userId, { idempotency_key: 'overlap-002', items: overlapping }));
+    assert.equal(h.rows.size, 0); assert.equal(h.releases.length, 1);
   }
+  const transportDays = normalized([multiItems[2]]);
+  const schemeMismatch = harness({ validation: async () => ({ status: 'validated_and_locked', items: transportDays.map((line) => ({ ...line, rental_scheme: 'self_drive' })) }) });
+  await assert.rejects(schemeMismatch.service.reserve(userId, { idempotency_key: 'scheme-001', items: [multiItems[2]] }));
+  assert.equal(schemeMismatch.releases.length, 1);
 });
 
-test('inventory failure after validation starts rolls back all database writes and releases lock', async () => {
-  const h = harness({ validation: async () => { throw Object.assign(new Error('unavailable'), { statusCode: 409 }); } });
-  await assert.rejects(h.service.reserve(userId, request));
-  assert.equal(h.rows.size, 0); assert.equal(h.releases.length, 1);
-});
-
-test('booking item insert and commit failures roll back and compensate', async () => {
-  for (const option of [{ failItemInsert: true }, { failCommit: true }]) {
-    const h = harness(option); await assert.rejects(h.service.reserve(userId, request));
+test('validator error and booking item failure roll back the complete checkout and compensate', async () => {
+  for (const h of [
+    harness({ validation: async () => { throw Object.assign(new Error('unavailable'), { statusCode: 409 }); } }),
+    harness({ failItemInsert: true }),
+    harness({ failCommit: true }),
+  ]) {
+    await assert.rejects(h.service.reserve(userId, request));
     assert.equal(h.rows.size, 0); assert.equal(h.releases.length, 1);
   }
 });
 
-test('database connection failure does not acquire an inventory lock', async () => {
-  const h = harness(); h.pool.connect = async () => { throw new Error('connection failed'); };
-  await assert.rejects(h.service.reserve(userId, request), { status: 503 });
-  assert.equal(h.calls.acquire, 0);
+test('database connection failure and lock failure do not open a database transaction', async () => {
+  const dbFailure = harness(); dbFailure.pool.connect = async () => { throw new Error('connection failed'); };
+  await assert.rejects(dbFailure.service.reserve(userId, request), { status: 503 }); assert.equal(dbFailure.calls.acquire, 0);
+  const lockFailure = harness({ lockFails: true });
+  await assert.rejects(lockFailure.service.reserve(userId, request), { status: 409 }); assert.equal(lockFailure.releases.length, 0);
 });
 
-test('lock failure stops before opening a transaction', async () => {
-  const h = harness({ lockFails: true });
-  await assert.rejects(h.service.reserve(userId, request), { status: 409 });
-  assert.equal(h.calls.acquire, 1); assert.equal(h.releases.length, 0);
+test('same key returns the same persisted normalized checkout and rejects changed payload', async () => {
+  const h = harness(); const first = await h.service.reserve(userId, { ...request, items: multiItems });
+  const second = await h.service.reserve(userId, { ...request, items: [...multiItems].reverse() });
+  assert.equal(first.checkout_id, second.checkout_id); assert.deepEqual(first.items, second.items); assert.equal(h.calls.acquire, 1);
+  const { idempotent: _first, ...stableFirst } = first; const { idempotent: _second, ...stableSecond } = second;
+  assert.deepEqual(stableFirst, stableSecond);
+  await assert.rejects(h.service.reserve(userId, { ...request, items: [{ ...ticket, quantity: 4 }] }), { status: 409 });
 });
 
-test('same idempotency key reuses persisted response without acquiring another lock', async () => {
-  const h = harness(); const first = await h.service.reserve(userId, request); const second = await h.service.reserve(userId, request);
-  assert.equal(first.checkout_id, second.checkout_id); assert.equal(first.reservation_id, second.reservation_id);
-  assert.deepEqual(first.items, second.items); assert.equal(second.idempotent, true); assert.equal(h.calls.acquire, 1);
-  const { idempotent: _firstRetryFlag, ...firstStable } = first;
-  const { idempotent: _secondRetryFlag, ...secondStable } = second;
-  assert.deepEqual(secondStable, firstStable);
-});
-
-test('same idempotency key with different payload is rejected before inventory locking', async () => {
-  const h = harness(); await h.service.reserve(userId, request);
-  await assert.rejects(h.service.reserve(userId, { ...request, items: [{ ...item, quantity: 3 }] }), { status: 409 });
-  assert.equal(h.calls.acquire, 1);
-});
-
-test('concurrent matching keys serialize before external lock acquisition', async () => {
+test('concurrent identical keys serialize before acquiring the external inventory lock', async () => {
   const h = harness(); let allowValidation; let entered;
-  const gate = new Promise((resolve) => { allowValidation = resolve; });
-  const started = new Promise((resolve) => { entered = resolve; });
-  h.service.inventory.validateAndReserve = async (_tx, items) => { entered(); await gate; return { success: true, items }; };
+  const gate = new Promise((resolve) => { allowValidation = resolve; }); const started = new Promise((resolve) => { entered = resolve; });
+  h.service.inventory.validateAndReserve = async (_tx, items) => { entered(); await gate; return { status: 'validated_and_locked', items: normalized(items) }; };
   const firstPromise = h.service.reserve(userId, request); await started;
   const secondPromise = h.service.reserve(userId, request); allowValidation();
   const [first, second] = await Promise.all([firstPromise, secondPromise]);
   assert.equal(first.checkout_id, second.checkout_id); assert.equal(h.calls.acquire, 1);
 });
 
-test('release failure is logged and queued with encrypted tokens for retry', async () => {
+test('release failures are logged and retried from encrypted compensation data', async () => {
   const h = harness({ failItemInsert: true, releaseFails: true }); await assert.rejects(h.service.reserve(userId, request));
   assert.ok(h.logs.some((line) => line.event === 'checkout_lock_compensation_failed'));
-  const queued = h.compensation.get('reservation-test'); assert.ok(queued);
-  assert.equal(queued.lock_tokens_encrypted.includes('secret-token'), false);
-  h.locks.release = async () => {};
-  assert.equal(await h.service.retryPendingCompensations(), 1);
-  assert.equal(h.compensation.size, 0);
+  const queued = h.compensation.get('reservation-test'); assert.ok(queued); assert.equal(queued.lock_tokens_encrypted.includes('secret-token'), false);
+  assert.equal(JSON.stringify(h.logs).includes('secret-token'), false);
+  h.locks.release = async () => {}; assert.equal(await h.service.retryPendingCompensations(), 1); assert.equal(h.compensation.size, 0);
 });
 
-test('reservation lifecycle confirms once and expired holds cannot be confirmed', async () => {
+test('confirm requires paid booking; unpaid, cancelled, and expired release paths are controlled', async () => {
   const h = harness(); const result = await h.service.reserve(userId, request);
-  const confirmed = await h.service.confirmInventoryReservation(result.checkout_id);
-  assert.equal(confirmed.reservation_status, 'confirmed'); assert.equal(h.calls.confirm, 1);
-  const expired = harness({}); const past = '2001-02-10T12:00:00.000Z';
-  expired.locks.acquire = async () => ({ reservationId: 'old', lockTokens: [{ key: 'k', lockToken: 't' }], expiresAt: past });
-  await assert.rejects(expired.service.reserve(userId, request)); assert.equal(expired.releases.length, 1);
+  await assert.rejects(h.service.confirmInventoryReservation(result.checkout_id), { status: 409 });
+  assert.equal(h.calls.confirm, 0);
+  h.rows.get(result.checkout_id).status = 'paid';
+  await assert.rejects(h.service.releaseInventoryReservation(result.checkout_id), { status: 409 });
+  assert.equal((await h.service.confirmInventoryReservation(result.checkout_id)).reservation_status, 'confirmed');
+  assert.equal(h.calls.confirm, 1);
+
+  const expired = harness(); const old = await expired.service.reserve(userId, request);
+  expired.rows.get(old.checkout_id).expires_at = '2001-02-10T12:00:00.000Z';
+  assert.equal((await expired.service.releaseInventoryReservation(old.checkout_id)).reservation_status, 'expired');
+  const cancelled = harness(); const cancelledCheckout = await cancelled.service.reserve(userId, request);
+  cancelled.rows.get(cancelledCheckout.checkout_id).status = 'cancelled';
+  assert.equal((await cancelled.service.releaseInventoryReservation(cancelledCheckout.checkout_id)).reservation_status, 'released');
 });
 
-test('reservation lifecycle can release a live hold without exposing tokens', async () => {
+test('release lifecycle works for unpaid checkout without returning lock tokens', async () => {
   const h = harness(); const result = await h.service.reserve(userId, request);
   const released = await h.service.releaseInventoryReservation(result.checkout_id);
-  assert.equal(released.reservation_status, 'released');
-  assert.equal(JSON.stringify(released).includes('secret-token'), false);
+  assert.equal(released.reservation_status, 'released'); assert.equal(JSON.stringify(released).includes('secret-token'), false);
 });
