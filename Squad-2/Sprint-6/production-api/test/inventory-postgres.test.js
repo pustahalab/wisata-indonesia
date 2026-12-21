@@ -38,14 +38,14 @@ async function fixture(t) {
     CREATE TABLE accommodations (id uuid PRIMARY KEY);
     CREATE TABLE accommodation_rooms (id uuid PRIMARY KEY, accommodation_id uuid REFERENCES accommodations, total_stock int);
     CREATE TABLE transport_services (id uuid PRIMARY KEY, rental_scheme varchar(50), capacity_passengers int,
-      available_units int, is_active boolean);
+      available_units int, is_active boolean, price_per_day numeric(12,2));
   `);
   await a.query("INSERT INTO destination_tickets VALUES ($1, 3, true, 'weekday')", [ticket.ticket_id]);
   const hotel = randomUUID();
   await a.query('INSERT INTO accommodations VALUES ($1)', [hotel]);
   await a.query('INSERT INTO accommodation_rooms VALUES ($1, $2, 2)', [room.room_id, hotel]);
-  await a.query('INSERT INTO transport_services VALUES ($1, $2, 12, 1, true)', [car.transport_id, car.rental_scheme]);
-  return { a, b };
+  await a.query('INSERT INTO transport_services VALUES ($1, $2, 12, 1, true, 500000)', [car.transport_id, car.rental_scheme]);
+  return { a, b, hotel };
 }
 
 // The test caller supplies the writes and transaction boundary.
@@ -84,6 +84,40 @@ test('PostgreSQL: status dan kedaluwarsa menentukan sisa kuota', options, async 
   }
 });
 
+test('PostgreSQL: kuota terpisah per tanggal dan batas akhir dua periode tidak ikut dipesan', options, async t => {
+  const { a } = await fixture(t);
+  await a.query('BEGIN');
+  const { items } = await service().validateAndReserve(a, [ticket, room, car]);
+  await persist(a, items, 'unpaid');
+  const next = [
+    { ...ticket, visit_date: '2099-06-02' },
+    { ...room, check_in: room.check_out, check_out: '2099-06-04' },
+    { ...car, start_date: car.end_date, end_date: '2099-06-04' },
+  ];
+  const free = await service().validateAndReserve(a, next);
+  assert.deepEqual(free.items.map(i => i.visit_date), ['2099-06-02', '2099-06-03', '2099-06-03']);
+  for (const line of [room, car]) {
+    await assert.rejects(service().validateAndReserve(a, [line]), { code: 'INSUFFICIENT_INVENTORY' });
+  }
+});
+
+test('PostgreSQL: stok kotor dikurangi sekali untuk tiap tanggal yang beririsan', options, async t => {
+  const { a } = await fixture(t);
+  await a.query('BEGIN');
+  await a.query('UPDATE accommodation_rooms SET total_stock = 3');
+  const one = { ...room, quantity: 1 };
+  const existing = await service().validateAndReserve(a, [one]);
+  await persist(a, existing.items, 'paid');
+  await persist(a, existing.items, 'unpaid', '-1 minute');
+  const overlap = { ...one, check_in: '2099-06-02', check_out: '2099-06-04' };
+  const result = await service().validateAndReserve(a, [one, overlap]);
+  assert.deepEqual(result.items.map(i => i.quantity), [1, 2, 1]);
+  await assert.rejects(service().validateAndReserve(a, [room, overlap]), err =>
+    err.code === 'INSUFFICIENT_INVENTORY' && err.details.visit_date === overlap.check_in &&
+    err.details.quantity === 3 && err.details.available === 2);
+  assert.equal((await a.query('SELECT total_stock FROM accommodation_rooms')).rows[0].total_stock, 3);
+});
+
 test('PostgreSQL: rollback eksternal membatalkan kelima baris dan melepas lock', options, async t => {
   const { a, b } = await fixture(t);
   const request = [ticket, room, car];
@@ -101,6 +135,30 @@ test('PostgreSQL: rollback eksternal membatalkan kelima baris dan melepas lock',
   for (const line of [ticket, room, car]) {
     await assert.rejects(service().validateAndReserve(b, [line]), { code: 'INSUFFICIENT_INVENTORY' });
   }
+});
+
+test('PostgreSQL: tarif harian tidak boleh menggantikan price_unit eksplisit atau slot per rute', options, async t => {
+  const { a } = await fixture(t);
+  await a.query('BEGIN');
+  await assert.rejects(service(false).validateAndReserve(a, [car]), { code: 'TRANSPORT_STOCK_UNAVAILABLE' });
+  await a.query("UPDATE transport_services SET rental_scheme = 'per_route'");
+  await assert.rejects(service().validateAndReserve(a, [{ ...car, rental_scheme: 'per_route' }]),
+    { code: 'TRANSPORT_STOCK_UNAVAILABLE' });
+  await a.query("UPDATE transport_services SET rental_scheme = 'with_driver', price_per_day = NULL");
+  await assert.rejects(service().validateAndReserve(a, [car]), { code: 'TRANSPORT_STOCK_UNAVAILABLE' });
+  await a.query('ALTER TABLE transport_services ADD COLUMN price_unit text');
+  for (const unit of ['per_trip', 'per_hour', null]) {
+    await a.query('UPDATE transport_services SET price_per_day = 500000, price_unit = $1', [unit]);
+    await assert.rejects(service().validateAndReserve(a, [car]), { code: 'TRANSPORT_STOCK_UNAVAILABLE' });
+  }
+  await a.query("UPDATE transport_services SET price_unit = 'per_day'");
+  await service().validateAndReserve(a, [car]);
+});
+
+test('PostgreSQL: ID penginapan tidak dapat menggantikan ID kamar', options, async t => {
+  const { a, hotel } = await fixture(t);
+  await a.query('BEGIN');
+  await assert.rejects(service().validateAndReserve(a, [{ ...room, room_id: hotel }]), { code: 'INVENTORY_NOT_FOUND' });
 });
 
 test('PostgreSQL: skema dasar tanpa available_units gagal tertutup', options, async t => {
