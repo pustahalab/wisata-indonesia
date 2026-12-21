@@ -1,67 +1,44 @@
-# Issue #27 · Laporan pengujian inventory
+# Issue #27 - Laporan pengujian inventory dan checkout
 
-Pengujian pada branch `cllacrcs-patch-1` dengan perubahan Sprint 6 yang belum di-commit di atas `e8d033a`. Lingkungan Windows, Node.js 24.18.0, npm 11.16.0, TypeScript 5.9.3, NestJS 11.2.14, pg dan @types/pg 8.23.1, serta PostgreSQL 16.16 lokal sementara.
+Verifikasi dijalankan pada branch `cllacrcs-patch-1` dengan working tree lokal. Pengelolaan stok transport mitra telah dihapus; fixture PostgreSQL memasukkan daily stock secara eksplisit untuk menguji validasi. Migration tidak menambahkan stok produksi.
 
-| Perintah | Hasil aktual |
-| --- | --- |
-| `npm.cmd ci` | 40 package terpasang |
-| `npm.cmd run typecheck` | Lulus tanpa diagnostik |
-| `npm.cmd run build` | Lulus. JS dan deklarasi TypeScript terverifikasi untuk index, InventoryModule dan TransportInventoryStockService |
-| `npm.cmd run test:unit` | 36 lulus, 0 gagal, 0 dilewati |
-| `npm.cmd run test:integration` | 18 lulus, 0 gagal, 0 dilewati |
-| `npm.cmd test` | **54 lulus, 0 gagal, 0 dilewati** |
-| Checkout `npm.cmd ci` | 45 package terpasang dari lockfile checkout |
-| Checkout `npm.cmd run typecheck` | Lulus tanpa diagnostik |
-| Checkout `npm.cmd run build` | Lulus |
-| Checkout `npm.cmd test` | **20 lulus, 0 gagal, 0 dilewati** |
-| Checkout `npm.cmd run test:integration` | **8 lulus, 0 gagal, 0 dilewati** |
+## Hasil terkini
 
-Total gabungan mencakup kedua kelompok tes. Pemeriksaan tambahan lintas package di bawah dilaporkan terpisah.
+| Package | Perintah | Hasil |
+| --- | --- | --- |
+| Inventory | `npm.cmd ci` | Berhasil; 40 package terpasang, 0 vulnerability |
+| Inventory | `npm.cmd run typecheck` | Lulus |
+| Inventory | `npm.cmd run build` | Lulus |
+| Inventory | `npm.cmd run test:unit` | 31 lulus, 0 gagal |
+| Inventory | `npm.cmd run test:integration` | BLOCKED: 15 tes diskip karena `INVENTORY_TEST_DATABASE_URL` tidak diatur |
+| Inventory | `npm.cmd test` | 31 lulus, 0 gagal, 15 diskip |
+| Checkout | `npm.cmd ci` | Berhasil; 45 package terpasang, 0 vulnerability |
+| Checkout | `npm.cmd run typecheck` | Lulus |
+| Checkout | `npm.cmd run build` | Lulus |
+| Checkout | `npm.cmd test` | 20 lulus, 0 gagal |
+| Checkout | `npm.cmd run test:integration` | BLOCKED: 8 tes diskip karena `CHECKOUT_TEST_DATABASE_URL` tidak diatur |
 
-## Unit dan modul
+Build dan typecheck berhasil. PostgreSQL integration tests belum membuktikan locking atau atomicity pada database karena kedua URL khusus tes tidak tersedia. Jangan menganggap tes yang diskip sebagai keberhasilan integrasi.
 
-- [Validasi](../test/inventory-validation.test.js) menguji UUID, batas integer, agregasi duplikat dan periode beririsan, hari kunjungan, tahun kabisat, periode eksklusif, data rusak, kekurangan kuota, stok kamar, kapasitas per tanggal, urutan lock, isolasi transaksi dan error.
-- [Modul dan pengelolaan](../test/inventory-module.test.js) menguji ekspor lima provider, pool host, penolakan input, kepemilikan, batas penurunan stok, transaksi pengelolaan dan koneksi yang harus dibuang saat rollback gagal. Tes unit menggunakan client tiruan.
+## Cakupan yang dipertahankan
 
-## PostgreSQL
+Unit inventory menguji validasi snake_case, normalisasi dan agregasi, kuota tiket, stok kamar per malam, transport per tanggal, rental scheme, lock, dan kepemilikan transaction boundary oleh caller.
 
-[Tes integrasi](../test/inventory-postgres.test.js) menggunakan skema UUID terisolasi yang mencakup kolom relevan dari katalog, users, partners, bookings dan booking_items. Koneksi checkout dan pengelolaan memakai search_path skema uji unik yang sama. Migration stok harian asli dijalankan pada skema uji. Setiap stok kendaraan positif dibuat eksplisit lewat `setDailyStock`. Skema uji dihapus setelah tes dan server sementara telah dihentikan.
+Inventory PostgreSQL test mempertahankan validasi transaksi caller, status dan expiry booking, rentang per tanggal, overlap, migration harian, stok hilang/nol/nonaktif, rollback, dan konkurensi ticket/accommodation/transport. Test fixture mengisi row transport secara eksplisit lewat query SQL dalam schema uji terisolasi.
 
-| Skenario | Bukti yang diperiksa |
-| --- | --- |
-| Transaksi caller | Autocommit, transaksi gagal dan REPEATABLE READ ditolak. Caller tetap menguasai rollback. |
-| Identitas dan periode | Tiket dan kamar dengan UUID sama tidak saling mengurangi. Tanggal berbeda dipisahkan. ID properti ditolak sebagai ID kamar. |
-| Kuota | Tiket nonaktif, kuota nol dan kamar habis malam kedua ditolak. Hari keluar dan hari akhir sewa tidak dihitung. |
-| Status | Paid, confirmed, completed serta unpaid aktif mengurangi stok. Cancelled, refunded dan unpaid kedaluwarsa diabaikan. |
-| Overlap | Dua periode kamar yang beririsan digabung per malam. Pemakaian dikurangi sekali dari kapasitas kotor. |
-| Migration dan sumber | Down lalu up menghasilkan tabel kosong. Tabel hilang atau tanggal kedua hilang ditolak walau ada kapasitas penumpang dan angka rekomendasi. |
-| Kendaraan | Satuan yang tidak sesuai, tanggal nonaktif, nol, kapasitas berbeda antarhari, stok tidak cukup dan pemakaian aktif pada satu tanggal diperiksa. |
-| Pengelolaan | Mitra lain tidak dapat membuat atau mengubah stok. Identitas dan waktu tersimpan. Tidak dapat menurunkan kapasitas di bawah pemakaian atau menutup layanan yang sedang dipakai. Foreign key melindungi master. |
-| Rollback gabungan | Satu booking dan lima detail dibatalkan oleh caller. Koneksi lain melihat nol baris dan bisa memvalidasi ulang. |
-| Konkurensi | Pada READ COMMITTED transaksi kedua ditolak ketika berebut tiket, kamar atau kendaraan. Pada SERIALIZABLE konflik tiket menghasilkan 40001 dan transaksi baru melihat stok habis. |
-| Checkout vs perubahan stok | Perubahan kapasitas menunggu transaksi checkout, membaca booking yang baru di-commit, lalu ditolak karena kapasitas baru terlalu rendah. |
+Checkout unit tests menguji transaksi SERIALIZABLE, idempotency, retry serialization/deadlock, expiry, rollback, ambiguous commit, dan release lifecycle. Combined checkout PostgreSQL suite tetap menggunakan CheckoutService, InventoryValidationService serta tiga repository PostgreSQL asli, tetapi belum dapat dijalankan tanpa `CHECKOUT_TEST_DATABASE_URL`.
 
-Kelima tes konkurensi memeriksa `pg_blocking_pids` sebelum commit. Jaminan ini bergantung pada penulis lain yang mengikuti protokol penguncian dan penulisan harian yang sama.
+## Host integration
 
-## Pemeriksaan lintas package
+Squad 4 Sprint 4 belum menyediakan checkout endpoint/module atau principal terverifikasi di aplikasi host. Endpoint checkout tetap diblokir sampai integrasi host memberikan `req.user.id` hasil autentikasi. Tidak ada sistem autentikasi baru yang dibuat untuk Issue #27.
 
-Combined suite di [checkout.integration.test.js](../../multi-partner-checkout/test/checkout.integration.test.js) membangun package inventory lalu menggunakan CheckoutService, InventoryValidationService dan tiga repository PostgreSQL asli. Setiap kasus membuat schema sementara bernama acak, menerapkan migration checkout dan stok kendaraan, lalu menjatuhkan schema tersebut.
+## Menjalankan PostgreSQL integration tests
 
-Combined suite membuktikan mixed ticket/room/transport checkout dan lima baris harian, replay idempotent serta konflik payload, rollback untuk stok hilang dan kegagalan insert setelah sebagian detail, expiry sebelum commit, concurrent ticket checkout tanpa overselling, penggunaan unpaid aktif, ignored cancelled/expired usage, dan release gagal yang dapat diulang hingga status booking cancelled. Adapter lock eksternal memakai fake, jadi Redis nyata, HTTP Squad 5, autentikasi host, payment gateway dan stok fisik mitra tidak diuji.
-
-## Menjalankan ulang
-
-Dari root repositori, gunakan URL PostgreSQL disposable yang mengizinkan pembuatan skema. Konfigurasikan `INVENTORY_TEST_DATABASE_URL` melalui lingkungan lokal. Tes tidak menggunakan `DATABASE_URL` generik.
+Gunakan database disposable yang mengizinkan pembuatan schema. Kedua suite hanya membaca environment khususnya masing-masing dan tidak menggunakan `DATABASE_URL` generik.
 
 ```powershell
-Set-Location 'Squad-2/Sprint-6/production-api'
-npm.cmd ci
-npm.cmd run typecheck
-npm.cmd run build
-npm.cmd run test:unit
-if (-not $env:INVENTORY_TEST_DATABASE_URL) { throw 'URL PostgreSQL khusus tes belum diatur' }
-npm.cmd run test:integration
-npm.cmd test
+$env:INVENTORY_TEST_DATABASE_URL = 'postgres://.../disposable_test_db'
+$env:CHECKOUT_TEST_DATABASE_URL = 'postgres://.../disposable_test_db'
 ```
 
-Jika dijalankan langsung tanpa URL khusus, node:test menandai 18 tes PostgreSQL sebagai dilewati. Setiap script tes menjalankan build sebelum memuat JavaScript dari dist.
+Jalankan `npm.cmd run test:integration` pada masing-masing package. Jika URL belum diatur, hasil `node:test` akan berupa skip dan statusnya BLOCKED.

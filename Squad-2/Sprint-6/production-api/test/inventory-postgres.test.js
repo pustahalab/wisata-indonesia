@@ -5,7 +5,6 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { Pool } = require('pg');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { TransportInventoryStockService } = require('..');
 const { service, ticket, room, car } = require('./fixtures');
 const migration = direction => readFileSync(join(__dirname, '../migrations/001_transport_inventory_daily.' + direction + '.sql'), 'utf8');
 
@@ -32,7 +31,7 @@ async function fixture(t) {
     }
   });
 
-  // All clients, including the stock writer, share this isolated search_path.
+  // All clients share this isolated search_path.
   await a.query(`CREATE SCHEMA ${schema}`);
   assert.equal((await a.query('SELECT current_schema() AS name')).rows[0].name, schema);
   await a.query(`
@@ -54,14 +53,17 @@ async function fixture(t) {
   await a.query('INSERT INTO accommodations VALUES ($1)', [hotel]);
   await a.query('INSERT INTO accommodation_rooms VALUES ($1, $2, 2)', [room.room_id, hotel]);
   const owner = randomUUID();
-  const other = randomUUID();
   const partner = randomUUID();
-  await a.query('INSERT INTO users VALUES ($1), ($2)', [owner, other]);
-  await a.query('INSERT INTO partners VALUES ($1, $2), ($3, $4)', [partner, owner, randomUUID(), other]);
+  await a.query('INSERT INTO users VALUES ($1)', [owner]);
+  await a.query('INSERT INTO partners VALUES ($1, $2)', [partner, owner]);
   await a.query('INSERT INTO transport_services VALUES ($1, $2, $3, 12, 500000)', [car.transport_id, partner, car.rental_scheme]);
-  const manager = new TransportInventoryStockService(pool);
-  const record = (date, units, active = true) => manager.setDailyStock(owner, car.transport_id, date, units, active);
-  return { a, b, hotel, pool, manager, owner, other, record };
+  const record = (date, units, active = true) => a.query(
+    `INSERT INTO transport_inventory_daily (transport_id, service_date, total_units, is_active, updated_by_user_id)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (transport_id, service_date) DO UPDATE SET total_units = EXCLUDED.total_units, is_active = EXCLUDED.is_active`,
+    [car.transport_id, date, units, active, owner],
+  );
+  return { a, b, hotel, pool, record };
 }
 
 // The test caller supplies the writes and transaction boundary.
@@ -256,53 +258,6 @@ test('PostgreSQL: tanggal nonaktif, nol dan kapasitas berbeda per hari', options
   await service().validateAndReserve(a, [{ ...car, end_date: '2099-06-02', quantity: 4 }]);
   await assert.rejects(service().validateAndReserve(a, [car]), error =>
     error.code === 'INSUFFICIENT_INVENTORY' && error.details.visit_date === '2099-06-02');
-});
-
-test('PostgreSQL: hanya pemilik dapat membuat dan mengubah stok, audit tersimpan', options, async t => {
-  const { a, owner, other, record, manager } = await fixture(t);
-  const forbidden = () => manager.setDailyStock(other, car.transport_id, car.start_date, 99, true);
-  await assert.rejects(forbidden(), { code: 'TRANSPORT_STOCK_FORBIDDEN' });
-  const created = await record(car.start_date, 2);
-  assert.equal(created.updated_by_user_id, owner);
-  assert.equal(created.service_date, car.start_date);
-  assert.ok(created.updated_at instanceof Date);
-  const updated = await record(car.start_date, 3);
-  assert.ok(updated.updated_at >= created.updated_at);
-  await assert.rejects(forbidden(), { code: 'TRANSPORT_STOCK_FORBIDDEN' });
-  const { rows } = await a.query('SELECT total_units, updated_by_user_id FROM transport_inventory_daily');
-  assert.deepEqual(rows, [{ total_units: 3, updated_by_user_id: owner }]);
-  await assert.rejects(a.query('DELETE FROM transport_services WHERE id = $1', [car.transport_id]), { code: '23503' });
-});
-
-test('PostgreSQL: batas penurunan mengikuti status booking serta tanggal layanan', options, async t => {
-  const { a, record } = await fixture(t);
-  const line = { item_type: 'transport', item_reference_id: car.transport_id, visit_date: car.start_date, quantity: 1 };
-  await record(car.start_date, 6);
-  for (const status of ['cancelled', 'refunded']) await persist(a, [line], status);
-  await persist(a, [line], 'unpaid', '-1 minute');
-  for (const status of ['unpaid', 'paid', 'confirmed', 'completed']) await persist(a, [line], status);
-  await record('2099-06-02', 0, false);
-  await record(car.start_date, 4);
-  for (const [units, active] of [[3, true], [4, false]]) {
-    await assert.rejects(record(car.start_date, units, active), error =>
-      error.code === 'TRANSPORT_STOCK_IN_USE' && error.details.used === 4);
-  }
-  const { rows } = await a.query('SELECT total_units, is_active FROM transport_inventory_daily WHERE service_date = $1', [car.start_date]);
-  assert.deepEqual(rows, [{ total_units: 4, is_active: true }]);
-});
-
-test('PostgreSQL: perubahan kapasitas menunggu checkout dan melihat commit pemegang lock', options, async t => {
-  const { a, pool, record } = await fixture(t);
-  await record(car.start_date, 2);
-  await a.query('BEGIN');
-  const { items } = await service().validateAndReserve(a, [{ ...car, end_date: '2099-06-02', quantity: 2 }]);
-  await persist(a, items);
-  const acquired = new Promise(resolve => pool.once('acquire', resolve));
-  const outcome = record(car.start_date, 1).then(() => null, error => error);
-  await waitForLock(a, await acquired);
-  await a.query('COMMIT');
-  assert.equal((await outcome)?.code, 'TRANSPORT_STOCK_IN_USE');
-  assert.equal((await a.query('SELECT total_units FROM transport_inventory_daily')).rows[0].total_units, 2);
 });
 
 test('PostgreSQL: tiket tidak aktif, kuota nol dan kamar habis pada malam kedua', options, async t => {

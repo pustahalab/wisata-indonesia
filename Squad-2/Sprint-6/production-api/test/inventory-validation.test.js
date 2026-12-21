@@ -271,8 +271,7 @@ test('snapshot repeatable read ditolak sebelum mengambil lock', async () => {
 
 test('kode error, respons publik dan status HTTP sesuai kontrak', () => {
   for (const [status, codes] of [
-    [400, ['INVALID_INVENTORY_ITEM']], [403, ['TRANSPORT_STOCK_FORBIDDEN']], [404, ['INVENTORY_NOT_FOUND']],
-    [409, ['TRANSPORT_STOCK_IN_USE']],
+    [400, ['INVALID_INVENTORY_ITEM']], [404, ['INVENTORY_NOT_FOUND']],
     [409, ['INVENTORY_INACTIVE', 'TICKET_DAY_MISMATCH', 'RENTAL_SCHEME_MISMATCH', 'INSUFFICIENT_INVENTORY']],
     [500, ['INVENTORY_TRANSACTION_REQUIRED']], [503, ['INVENTORY_DATA_UNAVAILABLE', 'TRANSPORT_STOCK_UNAVAILABLE']],
   ]) {

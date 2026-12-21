@@ -3,13 +3,11 @@ import { AccommodationInventoryRepository } from './accommodation-inventory.repo
 import { InventoryValidationService } from './inventory-validation.service';
 import { TicketInventoryRepository } from './ticket-inventory.repository';
 import { TransportInventoryRepository } from './transport-inventory.repository';
-import { TransportInventoryStockService } from './transport-inventory-stock.service';
 
 const providers = [
   TicketInventoryRepository,
   AccommodationInventoryRepository,
   TransportInventoryRepository,
-  TransportInventoryStockService,
   InventoryValidationService,
 ];
 
