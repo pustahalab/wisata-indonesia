@@ -1,52 +1,57 @@
 # Issue #27 · Laporan pengujian inventory
 
-Pengujian dimulai dari commit `1170102` pada branch `codex/s2-s6-inventory-hardening`. Lingkungan uji menggunakan Windows, Node.js 24.18.0, npm 11.16.0, TypeScript 5.9.3, pg dan @types/pg 8.23.1, NestJS 11.2.14 serta PostgreSQL 16.16 sementara di localhost.
+Pengujian pada branch `cllacrcs-patch-1`, basis `09bba0c`, dengan perubahan inventory lokal. Lingkungan Windows, Node.js 24.18.0, npm 11.16.0, TypeScript 5.9.3, NestJS 11.2.14, pg dan @types/pg 8.23.1, serta PostgreSQL 16.16 lokal sementara.
 
-| Pemeriksaan | Hasil akhir |
+| Perintah | Hasil aktual |
 | --- | --- |
-| `npm ci --offline --ignore-scripts --no-audit --no-fund` | Instalasi terpisah dari lockfile berhasil, 40 package |
-| `npm run typecheck` | Lulus tanpa diagnostik |
-| `npm run build` | Lulus. JS dan deklarasi tersedia di `dist/index` dan `dist/inventory/inventory.module` |
-| `npm run test:unit` | 31 lulus, termasuk dua tes modul NestJS |
-| `npm run test:integration` | 13 lulus, PostgreSQL nyata |
-| `npm test` | **44 lulus, 0 gagal, 0 dilewati** |
-| `npm pack` dan instalasi tarball pada host sementara | Impor JavaScript, tipe TypeScript, alias provider dan identitas kelas HttpException berhasil diperiksa |
+| `npm.cmd ci` | 40 package terpasang |
+| `npm.cmd run typecheck` | Lulus tanpa diagnostik |
+| `npm.cmd run build` | Lulus. JS dan deklarasi TypeScript terverifikasi untuk index, InventoryModule dan TransportInventoryStockService |
+| `npm.cmd run test:unit` | 36 lulus, 0 gagal, 0 dilewati |
+| `npm.cmd run test:integration` | 18 lulus, 0 gagal, 0 dilewati |
+| `npm.cmd test` | **54 lulus, 0 gagal, 0 dilewati** |
 
-Hasil gabungan mencakup kedua kelompok di atas. Saat pengujian pertama, satu tes status transaksi mengamati SQLSTATE `25P02`. Driver dapat menolak kueri sebelum pesan `ReadyForQuery` memperbarui status. Tes sekarang menunggu status `E` dengan batas waktu, memeriksa penolakan eksplisit dan memastikan pemanggil masih menguasai rollback. Tes unit memeriksa bahwa SQLSTATE asli tetap diteruskan.
+Total gabungan mencakup kedua kelompok tes. Pemeriksaan tambahan lintas package di bawah dilaporkan terpisah.
 
-## Cakupan
+## Unit dan modul
 
-[Unit test](../test/inventory-validation.test.js) menggunakan client tiruan untuk memeriksa urutan kueri, parameter, ketiadaan kontrol transaksi, penerusan SQLSTATE, tiket aktif dan kategori hari, kekurangan kuota, kamar per malam, tanggal keluar eksklusif, sewa harian, skema kendaraan, sumber stok belum terverifikasi, input salah, UUID duplikat, periode tumpang tindih, kegagalan sebagian keranjang dan transaksi tidak aktif.
+- [Validasi](../test/inventory-validation.test.js) menguji UUID, batas integer, agregasi duplikat dan periode beririsan, hari kunjungan, tahun kabisat, periode eksklusif, data rusak, kekurangan kuota, stok kamar, kapasitas per tanggal, urutan lock, isolasi transaksi dan error.
+- [Modul dan pengelolaan](../test/inventory-module.test.js) menguji ekspor lima provider, pool host, penolakan input, kepemilikan, batas penurunan stok, transaksi pengelolaan dan koneksi yang harus dibuang saat rollback gagal. Tes unit menggunakan client tiruan.
 
-[Tes integrasi](../test/inventory-postgres.test.js) memakai dua koneksi pg nyata. Tiap tes memakai skema uji unik dengan subset kolom PostgreSQL Squad 3 dan ekstensi Issue #28. Data serta skema uji dihapus saat tes berakhir. Server sementara dihentikan setelah pengujian.
+## PostgreSQL
 
-| Skenario PostgreSQL | Bukti yang diperiksa |
+[Tes integrasi](../test/inventory-postgres.test.js) menggunakan skema UUID terisolasi yang mencakup kolom relevan dari katalog, users, partners, bookings dan booking_items. Koneksi checkout dan pengelolaan memakai search_path skema uji unik yang sama. Migration stok harian asli dijalankan pada skema uji. Setiap stok kendaraan positif dibuat eksplisit lewat `setDailyStock`. Skema uji dihapus setelah tes dan server sementara telah dihentikan.
+
+| Skenario | Bukti yang diperiksa |
 | --- | --- |
-| Status transaksi | Transaksi dengan status E serta REPEATABLE READ ditolak. Pemanggil tetap dapat melakukan rollback. |
-| Jenis, UUID dan tanggal | Tiket dan kamar dengan UUID sama serta dua kamar dengan tanggal berbeda dihitung terpisah pada skema dasar tanpa stok kendaraan. |
-| Status dan masa berlaku | Hold unpaid aktif serta paid, confirmed dan completed mengurangi stok. Unpaid kedaluwarsa, cancelled dan refunded diabaikan. Autocommit ditolak. |
-| Batas tanggal | Setelah satu hold gabungan, tiket hari berikutnya serta periode baru yang dimulai tepat di akhir penginapan dan sewa masih tersedia. |
-| Periode beririsan | Tiga kamar dikurangi satu booking paid dan mengabaikan hold kedaluwarsa. Permintaan harian 1, 2, 1 lolos. Permintaan tiga kamar pada tanggal irisan ditolak dengan sisa dua. Stok master tetap tiga. |
-| ID properti | UUID penginapan yang ada ditolak bila dipakai sebagai room_id. |
-| Satuan kendaraan | Token nonaktif, tarif harian tidak tersedia, per_route tanpa satuan eksplisit, per_hour, per_trip dan NULL ditolak. Satuan per_day eksplisit diterima. |
-| Rollback pemanggil | Satu booking dan lima detail terlihat di transaksi pertama. Setelah rollback, koneksi kedua melihat nol booking dan nol detail, kemudian bisa mengambil seluruh stok. |
-| Tanpa kolom Issue #28 | Tanpa available_units, is_active atau keduanya, layanan berkapasitas 12 penumpang tetap menghasilkan TRANSPORT_STOCK_UNAVAILABLE meski flag uji aktif. |
-| Tiket READ COMMITTED | Peminta kedua menunggu lalu menerima INSUFFICIENT_INVENTORY setelah commit pertama. |
-| Tiket SERIALIZABLE | Transaksi kedua gagal dengan 40001. Transaksi baru melihat kuota habis. |
-| Kamar READ COMMITTED | Periode yang beririsan satu malam gagal setelah pemegang lock commit. |
-| Kendaraan READ COMMITTED | Sewa yang beririsan satu hari gagal setelah pemegang lock commit. |
+| Transaksi caller | Autocommit, transaksi gagal dan REPEATABLE READ ditolak. Caller tetap menguasai rollback. |
+| Identitas dan periode | Tiket dan kamar dengan UUID sama tidak saling mengurangi. Tanggal berbeda dipisahkan. ID properti ditolak sebagai ID kamar. |
+| Kuota | Tiket nonaktif, kuota nol dan kamar habis malam kedua ditolak. Hari keluar dan hari akhir sewa tidak dihitung. |
+| Status | Paid, confirmed, completed serta unpaid aktif mengurangi stok. Cancelled, refunded dan unpaid kedaluwarsa diabaikan. |
+| Overlap | Dua periode kamar yang beririsan digabung per malam. Pemakaian dikurangi sekali dari kapasitas kotor. |
+| Migration dan sumber | Down lalu up menghasilkan tabel kosong. Tabel hilang atau tanggal kedua hilang ditolak walau ada kapasitas penumpang dan angka rekomendasi. |
+| Kendaraan | Satuan yang tidak sesuai, tanggal nonaktif, nol, kapasitas berbeda antarhari, stok tidak cukup dan pemakaian aktif pada satu tanggal diperiksa. |
+| Pengelolaan | Mitra lain tidak dapat membuat atau mengubah stok. Identitas dan waktu tersimpan. Tidak dapat menurunkan kapasitas di bawah pemakaian atau menutup layanan yang sedang dipakai. Foreign key melindungi master. |
+| Rollback gabungan | Satu booking dan lima detail dibatalkan oleh caller. Koneksi lain melihat nol baris dan bisa memvalidasi ulang. |
+| Konkurensi | Pada READ COMMITTED transaksi kedua ditolak ketika berebut tiket, kamar atau kendaraan. Pada SERIALIZABLE konflik tiket menghasilkan 40001 dan transaksi baru melihat stok habis. |
+| Checkout vs perubahan stok | Perubahan kapasitas menunggu transaksi checkout, membaca booking yang baru di-commit, lalu ditolak karena kapasitas baru terlalu rendah. |
 
-Keempat uji konkurensi memeriksa `pg_blocking_pids` sebelum commit untuk membuktikan bahwa koneksi kedua menunggu koneksi pertama. Jumlah tersimpan setelah konflik sama dengan permintaan pertama. Angka kendaraan berasal dari fixture uji terisolasi. Tidak ada verifikasi armada fisik atau perubahan konfigurasi produksi.
+Kelima tes konkurensi memeriksa `pg_blocking_pids` sebelum commit. Jaminan ini bergantung pada penulis lain yang mengikuti protokol penguncian dan penulisan harian yang sama.
 
-## Verifikasi konsumsi package
+## Pemeriksaan lintas package
 
-- [Tes modul](../test/inventory-module.test.js) memuat package melalui `main` dan memakai Nest TestingModule untuk memeriksa ekspor keempat provider, alias service, transport default nonaktif dan penolakan saat flag aktif tanpa data unit.
-- Pada salinan checkout `9f88bbf`, tarball `nusantarago-squad2-inventory-0.1.0.tgz` dipasang bersama dependensi host. Build host dan kompilasi consumer TypeScript berhasil. `npm ls @nestjs/common pg` menunjukkan deduplikasi. Konsumen berhasil mengimpor tipe serta me-resolve service yang sama melalui `CheckoutModule.register()`. Kesalahan inventory dikenali sebagai HttpException oleh host.
-- **Checkout end-to-end masih tertunda.** Pengujian impor menggunakan provider pool uji dan tidak memanggil reserve, Redis nyata atau endpoint pembayaran. Penyesuaian port camelCase, pemeriksaan hasil dan detail harian masih diperlukan di [sisi checkout](INTEGRATION_NOTES.md).
+Tarball hasil `npm pack` dipasang pada salinan sementara checkout `9b59764`. Build checkout lulus. `npm ls @nestjs/common pg` menunjukkan satu runtime untuk masing-masing dependensi. Nest TestingModule memuat CheckoutService asli, InventoryModule dari tarball, pool PostgreSQL nyata, dan adapter lock tiruan.
+
+1. Pemilik mengisi stok hari pertama saja. Pemanggilan reserve gagal dengan `TRANSPORT_STOCK_UNAVAILABLE` dan tidak meninggalkan booking.
+2. Setelah pemilik mengisi hari kedua, checkout tiket, kamar dan kendaraan menghasilkan satu booking unpaid dan lima detail harian.
+3. Replay dengan idempotency key yang sama mengembalikan ID yang sama tanpa detail ekstra.
+4. Upaya menjadikan stok nol pada tanggal yang masih ditahan ditolak dengan `TRANSPORT_STOCK_IN_USE`.
+
+Pemeriksaan ini dilakukan sekali di luar suite npm. Redis nyata, endpoint HTTP, autentikasi host, gateway pembayaran, skema deployment penuh dan stok fisik mitra tidak diuji.
 
 ## Menjalankan ulang
 
-Dari root repositori, gunakan PowerShell dengan database PostgreSQL khusus tes yang mengizinkan pembuatan skema. Isi `INVENTORY_TEST_DATABASE_URL` melalui konfigurasi lokal. Tes tidak menggunakan `DATABASE_URL`.
+Dari root repositori, gunakan URL PostgreSQL disposable yang mengizinkan pembuatan skema. Konfigurasikan `INVENTORY_TEST_DATABASE_URL` melalui lingkungan lokal. Tes tidak menggunakan `DATABASE_URL` generik.
 
 ```powershell
 Set-Location 'Squad-2/Sprint-6/production-api'
@@ -54,8 +59,9 @@ npm.cmd ci
 npm.cmd run typecheck
 npm.cmd run build
 npm.cmd run test:unit
+if (-not $env:INVENTORY_TEST_DATABASE_URL) { throw 'URL PostgreSQL khusus tes belum diatur' }
 npm.cmd run test:integration
 npm.cmd test
 ```
 
-Tanpa `INVENTORY_TEST_DATABASE_URL`, 13 tes PostgreSQL ditandai dilewati. Setiap script tes menjalankan build sebelum node:test membaca JavaScript dari dist.
+Jika dijalankan langsung tanpa URL khusus, node:test menandai 18 tes PostgreSQL sebagai dilewati. Setiap script tes menjalankan build sebelum memuat JavaScript dari dist.

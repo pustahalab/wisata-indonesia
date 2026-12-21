@@ -3,11 +3,16 @@ const assert = require('node:assert/strict');
 const { InventoryError, normalizeItems } = require('..');
 const { ticket, room, car, service } = require('./fixtures');
 
+function day(service_date, total_units, is_active = true) {
+  return { transport_id: car.transport_id, service_date, total_units, is_active };
+}
+
 function client(overrides = {}) {
   const data = {
     ticket: [{ id: ticket.ticket_id, daily_quota: 3, is_active: true, day_type: 'weekday' }],
     accommodation: [{ id: room.room_id, total_stock: 2 }],
-    transport: [{ id: car.transport_id, units: 1, active: true, rental_scheme: car.rental_scheme, price_unit: 'per_day' }],
+    transport: [{ id: car.transport_id, active: true, rental_scheme: car.rental_scheme, price_unit: 'per_day' }],
+    daily: [],
     usage: {},
     ...overrides,
   };
@@ -24,6 +29,11 @@ function client(overrides = {}) {
       if (sql.includes('JOIN booking_items')) {
         tx.calls.push(['usage', ...params]);
         return { rows: data.usage[params[2]] ?? [] };
+      }
+      if (sql.includes('FROM transport_inventory_daily')) {
+        assert.match(sql, /ORDER BY d.transport_id, d.service_date FOR UPDATE OF d/);
+        tx.calls.push(['daily', ...params]);
+        return { rows: data.daily };
       }
       const table = /FROM (\w+)/.exec(sql)[1];
       const kind = { destination_tickets: 'ticket', accommodation_rooms: 'accommodation', transport_services: 'transport' }[table];
@@ -47,13 +57,15 @@ function fails(tx, items, code, details = {}, svc = service()) {
 }
 
 test('multi-mitra memakai satu client, mengunci sebelum membaca dan tidak mengelola transaksi', async () => {
-  const tx = client();
+  const daily = [day(car.start_date, 2), day('2099-06-02', 1)];
+  const tx = client({ daily });
   const result = await service().validateAndReserve(tx, [car, room, ticket]);
   assert.equal(result.status, 'validated_and_locked');
   assert.equal(result.items.length, 5);
-  assert.deepEqual(tx.calls.map(call => call[0]), ['ticket', 'usage', 'accommodation', 'usage', 'transport', 'usage']);
+  assert.deepEqual(tx.calls.map(call => call[0]), ['ticket', 'usage', 'accommodation', 'usage', 'transport', 'daily', 'usage']);
+  assert.deepEqual(tx.calls[5], ['daily', [car.transport_id, car.transport_id], [car.start_date, '2099-06-02']]);
   assert.deepEqual(tx.calls[1], ['usage', [ticket.ticket_id], [ticket.visit_date], 'ticket']);
-  const reversed = client();
+  const reversed = client({ daily });
   await service().validateAndReserve(reversed, [ticket, room, car]);
   assert.deepEqual(tx.calls, reversed.calls);
 });
@@ -151,38 +163,50 @@ test('kamar habis malam kedua menghentikan checkout sebelum transport', async ()
 });
 
 test('sewa kendaraan diperiksa selama dua hari', async () => {
-  const { items } = await service().validateAndReserve(client(), [car]);
+  const tx = client({ daily: [day(car.start_date, 1), day('2099-06-02', 3)] });
+  const { items } = await service().validateAndReserve(tx, [car]);
   assert.deepEqual(items.map(i => i.visit_date), ['2099-06-01', '2099-06-02']);
 });
 
 test('kendaraan tidak cukup pada hari kedua', async () => {
-  const tx = client({ usage: { transport: [{ id: car.transport_id, day: '2099-06-02', used: '1' }] } });
+  const tx = client({ daily: [day(car.start_date, 4), day('2099-06-02', 1)],
+    usage: { transport: [{ id: car.transport_id, day: '2099-06-02', used: '1' }] } });
   await fails(tx, [car], 'INSUFFICIENT_INVENTORY', { available: 0, visit_date: '2099-06-02' });
 });
 
 test('stok kendaraan wajib terverifikasi, aktif dan sesuai skema', async () => {
-  await fails(client(), [car], 'TRANSPORT_STOCK_UNAVAILABLE', {}, service(false));
-  const row = { id: car.transport_id, active: true, units: null, capacity_passengers: 20 };
+  await fails(client(), [car], 'TRANSPORT_STOCK_UNAVAILABLE', { visit_date: car.start_date });
+  const row = { id: car.transport_id, active: true, rental_scheme: car.rental_scheme, price_unit: 'per_day',
+    available_units: 12, capacity_passengers: 20 };
   await fails(client({ transport: [row] }), [car], 'TRANSPORT_STOCK_UNAVAILABLE');
-  await fails(client({ transport: [{ ...row, active: false, units: 5 }] }), [car], 'INVENTORY_INACTIVE');
+  await fails(client({ transport: [{ ...row, active: false }] }), [car], 'INVENTORY_INACTIVE');
   await fails(client(), [{ ...car, rental_scheme: 'self_drive' }], 'RENTAL_SCHEME_MISMATCH');
   await fails(client({ transport: [] }), [car], 'INVENTORY_NOT_FOUND');
 });
 
+test('satu tanggal hilang atau nonaktif menggagalkan keranjang sebelum membaca pemakaian kendaraan', async () => {
+  const first = day(car.start_date, 4);
+  const tx = client({ daily: [first] });
+  await fails(tx, [ticket, room, car], 'TRANSPORT_STOCK_UNAVAILABLE', { visit_date: '2099-06-02' });
+  assert.equal(tx.calls.at(-1)[0], 'daily');
+  await fails(client({ daily: [first, day('2099-06-02', 2, false)] }), [car],
+    'INVENTORY_INACTIVE', { visit_date: '2099-06-02' });
+});
+
 test('request per_day tidak dapat mengganti satuan layanan yang dikunci', async () => {
   for (const price_unit of ['per_trip', 'per_hour', null, 'unknown']) {
-    const tx = client({ transport: [{ id: car.transport_id, active: true, rental_scheme: car.rental_scheme, units: 1, price_unit }] });
+    const tx = client({ transport: [{ id: car.transport_id, active: true, rental_scheme: car.rental_scheme, price_unit }] });
     await fails(tx, [car], 'TRANSPORT_STOCK_UNAVAILABLE');
     assert.deepEqual(tx.calls, [['transport', [car.transport_id]]]);
   }
 });
 
 test('stok kendaraan rusak berbeda dari stok sah yang sudah habis', async () => {
-  const row = { id: car.transport_id, active: true, rental_scheme: car.rental_scheme, price_unit: 'per_day' };
-  for (const units of [null, -1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1]) {
-    await fails(client({ transport: [{ ...row, units }] }), [car], 'TRANSPORT_STOCK_UNAVAILABLE');
+  const first = day(car.start_date, 3);
+  for (const units of [null, '', -1, 1.5, '2', 2147483648, Number.MAX_SAFE_INTEGER + 1]) {
+    await fails(client({ daily: [first, day('2099-06-02', units)] }), [car], 'TRANSPORT_STOCK_UNAVAILABLE');
   }
-  await fails(client({ transport: [{ ...row, units: 0 }] }), [car], 'INSUFFICIENT_INVENTORY', { available: 0 });
+  await fails(client({ daily: [first, day('2099-06-02', 0)] }), [car], 'INSUFFICIENT_INVENTORY', { available: 0 });
 });
 
 test('jumlah nol, negatif, pecahan, string dan overflow ditolak sebelum SQL', async () => {
@@ -221,7 +245,7 @@ test('beberapa UUID dikunci terurut sekali dan duplikat yang cukup dikembalikan 
 test('periode tumpang tindih dijumlahkan hanya pada hari yang sama', async () => {
   await fails(client(), [room, { ...room, check_in: '2099-06-02', check_out: '2099-06-04' }],
     'INSUFFICIENT_INVENTORY', { visit_date: '2099-06-02', quantity: 4 });
-  await fails(client(), [car, { ...car, start_date: '2099-06-02' }],
+  await fails(client({ daily: [day(car.start_date, 3), day('2099-06-02', 1)] }), [car, { ...car, start_date: '2099-06-02' }],
     'INSUFFICIENT_INVENTORY', { visit_date: '2099-06-02', quantity: 2 });
 });
 
@@ -247,7 +271,8 @@ test('snapshot repeatable read ditolak sebelum mengambil lock', async () => {
 
 test('kode error, respons publik dan status HTTP sesuai kontrak', () => {
   for (const [status, codes] of [
-    [400, ['INVALID_INVENTORY_ITEM']], [404, ['INVENTORY_NOT_FOUND']],
+    [400, ['INVALID_INVENTORY_ITEM']], [403, ['TRANSPORT_STOCK_FORBIDDEN']], [404, ['INVENTORY_NOT_FOUND']],
+    [409, ['TRANSPORT_STOCK_IN_USE']],
     [409, ['INVENTORY_INACTIVE', 'TICKET_DAY_MISMATCH', 'RENTAL_SCHEME_MISMATCH', 'INSUFFICIENT_INVENTORY']],
     [500, ['INVENTORY_TRANSACTION_REQUIRED']], [503, ['INVENTORY_DATA_UNAVAILABLE', 'TRANSPORT_STOCK_UNAVAILABLE']],
   ]) {

@@ -7,11 +7,19 @@ const maxQuantity = 2_147_483_647;
 const typeOrder = { ticket: 0, accommodation: 1, transport: 2 };
 const jakarta = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta' });
 
+export function isInventoryId(value: unknown): value is string {
+  return typeof value === 'string' && uuid.test(value);
+}
+
+export function isStock(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= maxQuantity;
+}
+
 function invalid(index: number, message: string): never {
   throw new InventoryError('INVALID_INVENTORY_ITEM', message, { index });
 }
 
-function parseDate(value: string, index: number, today: string): number {
+export function parseDate(value: string, index: number, today = jakarta.format(new Date())): number {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < today) {
     invalid(index, 'Tanggal wajib YYYY-MM-DD dan tidak boleh sudah lewat');
   }
@@ -31,7 +39,7 @@ export function normalizeItems(items: readonly InventoryItem[]): InventoryDay[] 
   const days = new Map<string, InventoryDay>();
   let expanded = 0;
   for (const [index, item] of items.entries()) {
-    if (!item || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 || item.quantity > maxQuantity) {
+    if (!item || !isStock(item.quantity) || item.quantity === 0) {
       invalid(index, 'Jumlah wajib bilangan bulat positif dalam batas integer PostgreSQL');
     }
 
@@ -62,7 +70,7 @@ export function normalizeItems(items: readonly InventoryItem[]): InventoryDay[] 
         invalid(index, 'Jenis item tidak didukung');
     }
 
-    if (typeof id !== 'string' || !uuid.test(id)) invalid(index, 'ID inventory wajib UUID');
+    if (!isInventoryId(id)) invalid(index, 'ID inventory wajib UUID');
     if (end <= start) invalid(index, 'Tanggal akhir harus setelah tanggal awal');
     expanded += (end - start) / dayMs;
     if (expanded > maxExpandedDays) invalid(index, 'Terlalu banyak hari inventory');

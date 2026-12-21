@@ -15,11 +15,11 @@ const car = {
   rental_scheme: 'with_driver', price_unit: 'per_day', start_date: '2099-06-01', end_date: '2099-06-03', quantity: 1,
 };
 
-function service(verified = true) {
+function service() {
   return new InventoryValidationService(
     new TicketInventoryRepository(),
     new AccommodationInventoryRepository(),
-    new TransportInventoryRepository(verified),
+    new TransportInventoryRepository(),
   );
 }
 
