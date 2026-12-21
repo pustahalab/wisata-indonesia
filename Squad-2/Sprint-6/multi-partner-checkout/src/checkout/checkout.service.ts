@@ -232,6 +232,7 @@ export class CheckoutService {
       if (isExpired) {
         await client.query(`UPDATE bookings SET status = 'cancelled', inventory_reservation_status = 'expired', inventory_lock_tokens_encrypted = NULL WHERE id = $1`, [checkoutId]);
         if (operation === 'release') {
+          row.status = 'cancelled';
           row.inventory_reservation_status = 'expired';
           row.lock_tokens_encrypted = null;
           commitAttempted = true;

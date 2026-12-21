@@ -76,8 +76,8 @@ function harness({ validation, failItemInsert = false, failCommit = false, ambig
             if (failItemInsert) throw new Error('item insert failed');
             stagedLines.push(JSON.parse(params[5])); return { rows: [] };
           }
-          if (sql.includes('FROM bookings WHERE user_id')) return { rows: rows.has(`${params[0]}:${params[1]}`) ? [rows.get(`${params[0]}:${params[1]}`)] : [] };
-          if (sql.includes('FROM bookings WHERE id =')) return { rows: rows.has(params[0]) ? [rows.get(params[0])] : [] };
+          if (sql.includes('FROM bookings WHERE user_id')) return { rows: rows.has(`${params[0]}:${params[1]}`) ? [{ ...rows.get(`${params[0]}:${params[1]}`) }] : [] };
+          if (sql.includes('FROM bookings WHERE id =')) return { rows: rows.has(params[0]) ? [{ ...rows.get(params[0]) }] : [] };
           if (sql.includes('FROM booking_items')) return { rows: (lines.get(params[0]) || []).map((checkout_details) => ({ checkout_details })) };
           if (sql.includes('UPDATE bookings')) {
             const stored = rows.get(params[0]); if (stored) {
@@ -277,7 +277,9 @@ test('confirm requires paid booking; unpaid, cancelled, and expired release path
 
   const expired = harness(); const old = await expired.service.reserve(userId, request);
   expired.rows.get(old.checkout_id).expires_at = '2001-02-10T12:00:00.000Z';
-  assert.equal((await expired.service.releaseInventoryReservation(old.checkout_id)).reservation_status, 'expired');
+  const expiredResponse = await expired.service.releaseInventoryReservation(old.checkout_id);
+  assert.equal(expiredResponse.reservation_status, 'expired');
+  assert.equal(expiredResponse.status, 'cancelled');
   const cancelled = harness(); const cancelledCheckout = await cancelled.service.reserve(userId, request);
   cancelled.rows.get(cancelledCheckout.checkout_id).status = 'cancelled';
   assert.equal((await cancelled.service.releaseInventoryReservation(cancelledCheckout.checkout_id)).reservation_status, 'released');
