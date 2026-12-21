@@ -1,20 +1,32 @@
 {
   "name": "nusantarago-squad2-inventory",
+  "version": "0.1.0",
   "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.js"
+    "test": "npm run build && node --test test/*.test.js",
+    "test:unit": "npm run build && node --test test/inventory-validation.test.js test/inventory-module.test.js",
+    "test:integration": "npm run build && node --test test/inventory-postgres.test.js"
   },
-  "dependencies": {
+  "peerDependencies": {
     "@nestjs/common": "^11.0.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
   },
   "devDependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/testing": "^11.0.0",
     "@types/node": "^22.10.2",
     "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
     "typescript": "^5.7.2"
   }
 }

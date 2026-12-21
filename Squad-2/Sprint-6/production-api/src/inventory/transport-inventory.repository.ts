@@ -35,7 +35,7 @@ export class TransportInventoryRepository extends InventoryRepository {
     for (const item of items) {
       const service = services.get(item.item_reference_id);
       if (!service) throw new InventoryError('INVENTORY_NOT_FOUND', 'Layanan tidak ditemukan', { ...item });
-      if (service.units == null || !Number.isSafeInteger(service.units) || service.units < 0 ||
+      if (service.units == null || !Number.isSafeInteger(service.units) || service.units < 0 || service.units > 2_147_483_647 ||
           typeof service.active !== 'boolean') {
         throw new InventoryError('TRANSPORT_STOCK_UNAVAILABLE', 'Data unit kendaraan tidak valid', { ...item });
       }

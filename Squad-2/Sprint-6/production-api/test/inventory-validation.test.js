@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { InventoryError } = require('../dist/inventory/inventory.types');
+const { InventoryError, normalizeItems } = require('..');
 const { ticket, room, car, service } = require('./fixtures');
 
 function client(overrides = {}) {
@@ -58,9 +58,71 @@ test('multi-mitra memakai satu client, mengunci sebelum membaca dan tidak mengel
   assert.deepEqual(tx.calls, reversed.calls);
 });
 
+test('array kosong ditolak sebelum transaksi diperiksa', async () => {
+  await fails({}, [], 'INVALID_INVENTORY_ITEM');
+});
+
+test('urutan hasil stabil ketika UUID dan tanggal lintas jenis sama', () => {
+  const lines = [ticket, { ...room, room_id: ticket.ticket_id }, { ...car, transport_id: ticket.ticket_id }];
+  const days = normalizeItems(lines);
+  assert.deepEqual(normalizeItems([...lines].reverse()), days);
+  assert.deepEqual(days.map(day => day.item_type), ['ticket', 'accommodation', 'accommodation', 'transport', 'transport']);
+});
+
+test('batas integer PostgreSQL berlaku setelah penggabungan dan batas ekspansi berlaku sebelumnya', () => {
+  const maximum = { ...ticket, quantity: 2147483647 };
+  assert.equal(normalizeItems([maximum])[0].quantity, maximum.quantity);
+  assert.throws(() => normalizeItems([maximum, ticket]), { code: 'INVALID_INVENTORY_ITEM' });
+  const longStay = { ...room, check_out: '2114-06-01' };
+  assert.throws(() => normalizeItems([longStay, longStay]), { code: 'INVALID_INVENTORY_ITEM' });
+});
+
+test('setiap tipe menolak UUID salah, periode kosong serta skema tanpa pemetaan resmi', async () => {
+  for (const item of [
+    { ...ticket, ticket_id: 'xxxxxxxx-1111-4111-8111-111111111111' },
+    { ...room, room_id: null }, { ...car, transport_id: 1 },
+    { ...car, end_date: car.start_date }, { ...car, rental_scheme: 'without_driver' },
+    { ...car, price_unit: 'per_trip' }, { ...room, check_out: '2099-06-31' },
+  ]) await fails({}, [item], 'INVALID_INVENTORY_ITEM', { index: 0 });
+});
+
 test('kuota tiket dikurangi jumlah terpesan', async () => {
   const tx = client({ usage: { ticket: [{ id: ticket.ticket_id, day: ticket.visit_date, used: '1' }] } });
   await fails(tx, [ticket], 'INSUFFICIENT_INVENTORY', { available: 2 });
+});
+
+test('kuota tiket nol dan stok kamar nol berarti habis, bukan data hilang', async () => {
+  const empty = { id: ticket.ticket_id, daily_quota: 0, is_active: true, day_type: 'weekday' };
+  await fails(client({ ticket: [empty] }), [ticket], 'INSUFFICIENT_INVENTORY', { available: 0 });
+  await fails(client({ accommodation: [{ id: room.room_id, total_stock: 0 }] }),
+    [room], 'INSUFFICIENT_INVENTORY', { available: 0 });
+  await fails(client({ accommodation: [] }), [room], 'INVENTORY_NOT_FOUND', { item_reference_id: room.room_id });
+});
+
+test('stok kamar tidak sah tidak pernah digunakan untuk menghitung kapasitas', async () => {
+  for (const total_stock of [null, undefined, -1, 2.5, '3', NaN, Infinity, 2147483648]) {
+    const tx = client({ accommodation: [{ id: room.room_id, total_stock }] });
+    await fails(tx, [room], 'INVENTORY_DATA_UNAVAILABLE', { item_reference_id: room.room_id });
+    assert.equal(tx.calls.length, 1);
+  }
+});
+
+test('SUM rusak atau tidak presisi ditolak, termasuk saat stok seolah cukup', async () => {
+  for (const used of [null, undefined, '', ' ', '1e0', '0.5', '-1', '9007199254740992', false]) {
+    const tx = client({ usage: { ticket: [{ id: ticket.ticket_id, day: ticket.visit_date, used }] } });
+    await fails(tx, [ticket], 'INVENTORY_DATA_UNAVAILABLE', { visit_date: ticket.visit_date });
+  }
+});
+
+test('UUID dan tanggal tetap sejajar meski banyak kamar dikunci sekali', async () => {
+  const second = { ...room, room_id: car.transport_id, check_in: '2099-06-02' };
+  const tx = client({ accommodation: [room, second].map(r => ({ id: r.room_id, total_stock: 3 })) });
+  await service().validateAndReserve(tx, [second, room]);
+  assert.deepEqual(tx.calls, [
+    ['accommodation', [room.room_id, second.room_id]],
+    ['usage', [room.room_id, room.room_id, second.room_id],
+      ['2099-06-01', '2099-06-02', '2099-06-02'], 'accommodation'],
+  ]);
 });
 
 test('tiket hilang, nonaktif atau salah kategori hari', async () => {
@@ -171,18 +233,37 @@ test('periode lintas Februari kabisat dan duplikat dengan skema berbeda', async 
   await fails({}, [car, { ...car, rental_scheme: 'self_drive' }], 'INVALID_INVENTORY_ITEM');
 });
 
-test('menolak autocommit dan snapshot repeatable read', async () => {
-  const tx = client();
-  tx.getTransactionStatus = () => 'I';
-  await fails(tx, [ticket], 'INVENTORY_TRANSACTION_REQUIRED');
+test('transaksi idle, gagal atau status tidak dapat dibaca ditolak sebelum SELECT', async () => {
+  for (const getTransactionStatus of [() => 'I', () => 'E', () => null, undefined, 'T']) {
+    await fails({ getTransactionStatus }, [ticket], 'INVENTORY_TRANSACTION_REQUIRED');
+  }
+});
+
+test('snapshot repeatable read ditolak sebelum mengambil lock', async () => {
   const stale = client();
   stale.query = async () => ({ rows: [{ isolation: 'repeatable read' }] });
   await fails(stale, [room], 'INVENTORY_TRANSACTION_REQUIRED');
 });
 
+test('kode error, respons publik dan status HTTP sesuai kontrak', () => {
+  for (const [status, codes] of [
+    [400, ['INVALID_INVENTORY_ITEM']], [404, ['INVENTORY_NOT_FOUND']],
+    [409, ['INVENTORY_INACTIVE', 'TICKET_DAY_MISMATCH', 'RENTAL_SCHEME_MISMATCH', 'INSUFFICIENT_INVENTORY']],
+    [500, ['INVENTORY_TRANSACTION_REQUIRED']], [503, ['INVENTORY_DATA_UNAVAILABLE', 'TRANSPORT_STOCK_UNAVAILABLE']],
+  ]) {
+    for (const code of codes) {
+      const error = new InventoryError(code, 'uji', { index: 0 });
+      assert.equal(error.getStatus(), status);
+      assert.deepEqual(error.getResponse(), { code, message: 'uji', details: { index: 0 } });
+    }
+  }
+});
+
 test('error pg diteruskan tanpa kehilangan SQLSTATE', async () => {
-  const error = Object.assign(new Error('serialization failure'), { code: '40001' });
-  const tx = client();
-  tx.query = async () => { throw error; };
-  await assert.rejects(service().validateAndReserve(tx, [ticket]), e => e === error);
+  for (const code of ['40001', '40P01', '25P02']) {
+    const error = Object.assign(new Error('database error'), { code });
+    const tx = client();
+    tx.query = async () => { throw error; };
+    await assert.rejects(service().validateAndReserve(tx, [ticket]), e => e === error);
+  }
 });

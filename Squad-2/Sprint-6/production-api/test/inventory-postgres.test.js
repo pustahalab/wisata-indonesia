@@ -68,6 +68,44 @@ async function waitForLock(holder, waiter) {
   assert.fail('Tidak ada bukti transaksi kedua menunggu lock transaksi pertama');
 }
 
+test('PostgreSQL: transaksi gagal dan repeatable read ditolak tanpa mengambil alih rollback', options, async t => {
+  const { a } = await fixture(t);
+  await a.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+  await assert.rejects(service().validateAndReserve(a, [ticket]), { code: 'INVENTORY_TRANSACTION_REQUIRED' });
+  assert.equal(a.getTransactionStatus(), 'T');
+  await a.query('ROLLBACK');
+  await a.query('BEGIN');
+  await assert.rejects(a.query('SELECT 1 / 0'), { code: '22012' });
+  // pg rejects on ErrorResponse, but getTransactionStatus changes on ReadyForQuery.
+  const deadline = Date.now() + 3000;
+  while (a.getTransactionStatus() !== 'E' && Date.now() < deadline) await delay(5);
+  assert.equal(a.getTransactionStatus(), 'E');
+  await assert.rejects(service().validateAndReserve(a, [ticket]), { code: 'INVENTORY_TRANSACTION_REQUIRED' });
+  assert.equal(a.getTransactionStatus(), 'E');
+  await a.query('ROLLBACK');
+});
+
+test('PostgreSQL: penggunaan terpisah untuk jenis, UUID dan tanggal pada skema dasar', options, async t => {
+  const { a, hotel } = await fixture(t);
+  await a.query('BEGIN');
+  await a.query('ALTER TABLE transport_services DROP COLUMN available_units, DROP COLUMN is_active');
+  await a.query('INSERT INTO accommodation_rooms VALUES ($1, $2, 2)', [ticket.ticket_id, hotel]);
+  const other = { ...room, room_id: ticket.ticket_id };
+  const firstNight = { ...room, check_out: '2099-06-02' };
+  const secondNight = { ...other, check_in: '2099-06-02' };
+  const inventory = service(false);
+  const first = await inventory.validateAndReserve(a, [firstNight, secondNight, ticket]);
+  await persist(a, first.items, 'unpaid');
+  const remaining = await inventory.validateAndReserve(a, [
+    { ...firstNight, room_id: other.room_id }, { ...secondNight, room_id: room.room_id },
+  ]);
+  assert.equal(remaining.items.length, 2);
+  for (const item of [firstNight, secondNight, ticket]) {
+    await assert.rejects(inventory.validateAndReserve(a, [item]), { code: 'INSUFFICIENT_INVENTORY' });
+  }
+  await assert.rejects(inventory.validateAndReserve(a, [car]), { code: 'TRANSPORT_STOCK_UNAVAILABLE' });
+});
+
 test('PostgreSQL: status dan kedaluwarsa menentukan sisa kuota', options, async t => {
   const { a } = await fixture(t);
   await assert.rejects(service().validateAndReserve(a, [ticket]), { code: 'INVENTORY_TRANSACTION_REQUIRED' });
@@ -161,11 +199,19 @@ test('PostgreSQL: ID penginapan tidak dapat menggantikan ID kamar', options, asy
   await assert.rejects(service().validateAndReserve(a, [{ ...room, room_id: hotel }]), { code: 'INVENTORY_NOT_FOUND' });
 });
 
-test('PostgreSQL: skema dasar tanpa available_units gagal tertutup', options, async t => {
+test('PostgreSQL: flag aktif tidak cukup ketika kolom status atau unit fisik hilang', options, async t => {
   const { a } = await fixture(t);
   await a.query('BEGIN');
-  await a.query('ALTER TABLE transport_services DROP COLUMN available_units, DROP COLUMN is_active');
-  await assert.rejects(service().validateAndReserve(a, [car]), { code: 'TRANSPORT_STOCK_UNAVAILABLE' });
+  for (const sql of [
+    'ALTER TABLE transport_services DROP COLUMN available_units',
+    'ALTER TABLE transport_services DROP COLUMN is_active',
+    'ALTER TABLE transport_services DROP COLUMN available_units, DROP COLUMN is_active',
+  ]) {
+    await a.query('SAVEPOINT base_catalog');
+    await a.query(sql);
+    await assert.rejects(service(true).validateAndReserve(a, [car]), { code: 'TRANSPORT_STOCK_UNAVAILABLE' });
+    await a.query('ROLLBACK TO base_catalog');
+  }
 });
 
 for (const [isolation, line, overlapping] of [

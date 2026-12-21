@@ -3,6 +3,8 @@ import { InventoryDay, InventoryError, InventoryItem } from './inventory.types';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const dayMs = 86_400_000;
 const maxExpandedDays = 10_000;
+const maxQuantity = 2_147_483_647;
+const typeOrder = { ticket: 0, accommodation: 1, transport: 2 };
 const jakarta = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta' });
 
 function invalid(index: number, message: string): never {
@@ -29,8 +31,8 @@ export function normalizeItems(items: readonly InventoryItem[]): InventoryDay[] 
   const days = new Map<string, InventoryDay>();
   let expanded = 0;
   for (const [index, item] of items.entries()) {
-    if (!item || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
-      invalid(index, 'Jumlah wajib bilangan bulat positif');
+    if (!item || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 || item.quantity > maxQuantity) {
+      invalid(index, 'Jumlah wajib bilangan bulat positif dalam batas integer PostgreSQL');
     }
 
     let id: string;
@@ -71,7 +73,7 @@ export function normalizeItems(items: readonly InventoryItem[]): InventoryDay[] 
       const key = [item.item_type, ref, date].join(':');
       const existing = days.get(key);
       const quantity = (existing?.quantity ?? 0) + item.quantity;
-      if (quantity > 2_147_483_647) invalid(index, 'Jumlah gabungan melebihi batas integer PostgreSQL');
+      if (quantity > maxQuantity) invalid(index, 'Jumlah gabungan melebihi batas integer PostgreSQL');
       const line: InventoryDay = { item_type: item.item_type, item_reference_id: ref, visit_date: date, quantity };
       if (item.item_type === 'transport') {
         if (existing && existing.rental_scheme !== item.rental_scheme) {
@@ -83,5 +85,6 @@ export function normalizeItems(items: readonly InventoryItem[]): InventoryDay[] 
     }
   }
   return [...days.values()].sort((a, b) =>
+    typeOrder[a.item_type] - typeOrder[b.item_type] ||
     a.item_reference_id.localeCompare(b.item_reference_id) || a.visit_date.localeCompare(b.visit_date));
 }
