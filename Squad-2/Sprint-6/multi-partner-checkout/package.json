@@ -6,20 +6,19 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node test/checkout.service.test.js && node test/inventory-lock.adapter.test.js && node test/checkout.integration.test.js"
+    "test": "npm run build && node test/checkout.service.test.js && node test/inventory-lock.adapter.test.js",
+    "test:integration": "tsc -p ../production-api/tsconfig.json --baseUrl ../../Sprint-4/production-api/node_modules --typeRoots ../../Sprint-4/production-api/node_modules/@types && npm run build && node test/checkout.integration.test.js"
   },
-  "dependencies": {
+  "peerDependencies": {
     "@nestjs/common": "^11.0.0",
-    "@nestjs/core": "^11.0.0",
-    "@nestjs/platform-express": "^11.0.0",
-    "pg": "^8.13.1",
-    "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "pg": "^8.13.1"
   },
   "devDependencies": {
+    "@nestjs/common": "^11.0.0",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
     "@types/pg": "^8.11.10",
+    "pg": "^8.13.1",
     "typescript": "^5.7.2"
   }
 }

@@ -90,7 +90,8 @@ export class ReservationsService {
          WHERE bi.item_type = 'ticket'
            AND bi.item_reference_id = ANY($1::uuid[])
            AND bi.visit_date = ANY($2::date[])
-           AND b.status IN ('paid', 'confirmed')
+           AND (b.status IN ('paid', 'confirmed', 'completed')
+                OR (b.status = 'unpaid' AND b.expires_at > statement_timestamp()))
          GROUP BY bi.item_reference_id, bi.visit_date`,
         [uniqueTicketIds, [...new Set(lines.map((line) => line.visit_date))]],
       );
@@ -155,7 +156,10 @@ export class ReservationsService {
       sold: number;
     }>(
       `SELECT dt.id::text AS ticket_id, dt.ticket_name, dt.daily_quota,
-              COALESCE(SUM(bi.quantity) FILTER (WHERE b.status IN ('paid', 'confirmed')), 0)::int AS sold
+              COALESCE(SUM(bi.quantity) FILTER (
+                WHERE b.status IN ('paid', 'confirmed', 'completed')
+                   OR (b.status = 'unpaid' AND b.expires_at > statement_timestamp())
+              ), 0)::int AS sold
        FROM destination_tickets dt
        LEFT JOIN booking_items bi
          ON bi.item_type = 'ticket' AND bi.item_reference_id = dt.id AND bi.visit_date = $2::date

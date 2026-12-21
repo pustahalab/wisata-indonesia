@@ -34,12 +34,13 @@ Checkout independently expands the input to expected daily demand and aggregates
 1. Validate and canonicalize snake_case DTO fields.
 2. Connect to PostgreSQL and acquire a session-level advisory lock for the authenticated user and idempotency key.
 3. Load an existing checkout and compare its SHA-256 request fingerprint. Same key/same semantic items returns the stored checkout; same key/different items returns 409.
-4. Call Squad 5 lock API before `BEGIN`.
-5. Begin one transaction, call the inventory port with that same `PoolClient`, check normalized daily lines, insert booking and all daily booking items, then commit.
-6. On DB failure rollback and compensate via Squad 5 release. Failed release is logged without tokens and queued encrypted for retry.
-7. Release the session advisory lock on the same connection in `finally`.
+4. Call Squad 5 lock API before beginning the database transaction.
+5. Begin one `SERIALIZABLE` transaction, call the inventory port with that same `PoolClient`, check normalized daily lines, insert booking and all daily booking items, then commit.
+6. Retry the whole transaction up to three total attempts for SQLSTATE `40001` and `40P01`, with exponential jitter. Reuse the same external lock and check expiry before every attempt; rollback must succeed before retry.
+7. On known DB failure rollback and compensate via Squad 5 release. Failed release is logged without tokens and queued encrypted for retry.
+8. Release the session advisory lock on the same connection in `finally`; destroy the connection if rollback or unlock fails.
 
-The session advisory lock serializes concurrent same-key requests without holding a PostgreSQL transaction over an HTTP call. PostgreSQL and Redis are separate systems; compensation and the retry queue do not form a distributed atomic commit. Commit outcomes that remain ambiguous return 503 and retain the hold so a retry with the same key can reconcile it safely.
+The session advisory lock serializes concurrent same-key requests without holding a PostgreSQL transaction over an HTTP call. PostgreSQL and Redis are separate systems; compensation and the retry queue do not form a distributed atomic commit. A non-retryable COMMIT error triggers a user/key lookup: a matching fingerprint returns the stored checkout, an unavailable lookup returns 503 and retains the hold, and a confirmed missing row triggers compensation.
 
 The stable response fields are `checkout_id`, `booking_code`, `status`, `expires_at`, `reservation_id`, `reservation_status`, normalized daily `items`, `idempotent`, and `payment_ready`. First and repeated responses differ only in `idempotent`. Lock tokens are not returned.
 
@@ -66,14 +67,16 @@ CheckoutModule.register({
 });
 ```
 
-The host must also have its `PG_POOL` provider and authentication middleware. The dynamic module provides `LockTokenCrypto` and the default HTTP `INVENTORY_LOCK` adapter; a host may override the latter with a provider bound to `INVENTORY_LOCK`. Configure `INVENTORY_LOCK_API_URL` and `CHECKOUT_LOCK_TOKEN_KEY` (base64 for exactly 32 bytes). The existing AppModule is deliberately not changed before the actual inventory module is available.
+The host must also have its `PG_POOL` provider and authentication middleware. The dynamic module provides `LockTokenCrypto` and the default HTTP `INVENTORY_LOCK` adapter; a host may override the latter with a provider bound to `INVENTORY_LOCK`. Configure `INVENTORY_LOCK_API_URL` and `CHECKOUT_LOCK_TOKEN_KEY` (base64 for exactly 32 bytes). Checkout declares Nest common and pg as peer dependencies so the host supplies a single Nest runtime and its existing PostgreSQL client.
 
 Integration steps once the missing sibling module is supplied:
 
 1. Add an `InventoryModule` that provides and exports `TicketInventoryRepository`, `AccommodationInventoryRepository`, `TransportInventoryRepository`, and `InventoryValidationService`. Bind `VERIFIED_DAILY_TRANSPORT_STOCK` only after the unit source is verified.
 2. In the actual Nest host, keep the existing `PG_POOL` provider and import `CheckoutModule.register({ imports: [InventoryModule], inventoryValidation: { provide: INVENTORY_VALIDATION, useExisting: InventoryValidationService } })`.
 3. Ensure the host authentication layer populates `req.user.id`; configure `INVENTORY_LOCK_API_URL` and `CHECKOUT_LOCK_TOKEN_KEY`.
-4. Select and migrate a disposable PostgreSQL schema, then add a combined integration harness that instantiates the real validator; the current PostgreSQL test uses a contract-shaped fake because the sibling module is not present. Do not enable transport until daily fleet stock is verified.
+4. Run the combined PostgreSQL test against a disposable canonical schema with a real active weekday ticket fixture. It instantiates the sibling's real `InventoryValidationService` and repositories directly and checks success, replay, and rollback on a missing ticket. Do not enable transport until daily fleet stock is verified.
+
+The host at `Squad-2/Sprint-4/production-api` has no authentication guard/middleware that populates `req.user.id`; its README delegates JWT authentication to a shared gateway. The sibling inventory package exports the service and repositories but has no `InventoryModule`. Wiring into the real host is blocked until both are supplied. Adding the route now would either fail dependency resolution or expose it without verified identity; no body `user_id` bypass is provided.
 
 ## Schema and remaining integration blockers
 
@@ -90,4 +93,4 @@ The inventory implementation's assumptions do not match all repository schemas:
 
 ## Tests
 
-Run `npm run typecheck`, `npm run build`, and `npm test` from this folder. Unit tests fake PostgreSQL and the validator; adapter tests fake HTTP. The PostgreSQL integration test needs `DATABASE_URL`, `CHECKOUT_TEST_USER_ID`, and `CHECKOUT_LOCK_TOKEN_KEY`, plus the draft migration applied to a disposable database. It does not yet load the sibling validator. No integration test is claimed unless that test runs. No lint script is configured.
+Run `npm run typecheck`, `npm run build`, and `npm test` from this folder. Unit tests fake PostgreSQL and the validator; adapter tests fake HTTP. For integration, apply the up migration to a disposable canonical schema and set `DATABASE_URL`, `CHECKOUT_TEST_USER_ID`, `CHECKOUT_TEST_TICKET_ID`, and a base64 32-byte `CHECKOUT_LOCK_TOKEN_KEY`. Optional `CHECKOUT_TEST_VISIT_DATE` must match the ticket's weekday/weekend type. Run `npm run test:integration`; it builds the sibling inventory package before using its real validator and repositories. The integration test skips only if `DATABASE_URL` is absent; once set, missing fixture variables or schema errors fail the test. Never point it at a shared or production database. No lint script is configured.

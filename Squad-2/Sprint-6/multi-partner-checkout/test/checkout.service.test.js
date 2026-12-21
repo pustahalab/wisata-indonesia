@@ -32,9 +32,9 @@ function normalized(items) {
   return [...days.values()];
 }
 
-function harness({ validation, failItemInsert = false, failCommit = false, releaseFails = false, lockFails = false } = {}) {
+function harness({ validation, failItemInsert = false, failCommit = false, ambiguousCommit = false, rollbackFails = false, retryCodes = [], releaseFails = false, lockFails = false, expiresAt = '2099-02-10T12:00:00.000Z' } = {}) {
   const rows = new Map(); const lines = new Map(); const compensation = new Map();
-  const logs = []; const lockCalls = []; const releases = []; const calls = { acquire: 0, confirm: 0 };
+  const logs = []; const lockCalls = []; const releases = []; const destroyed = []; const calls = { acquire: 0, confirm: 0 };
   let sessionHeld = false; const waiters = [];
   const pool = {
     query: async (sql, params = []) => {
@@ -58,11 +58,13 @@ function harness({ validation, failItemInsert = false, failCommit = false, relea
             if (ownsLock) { ownsLock = false; const next = waiters.shift(); if (next) next(); else sessionHeld = false; }
             return { rows: [{ pg_advisory_unlock: true }] };
           }
-          if (sql === 'BEGIN') return { rows: [] };
-          if (sql === 'ROLLBACK') { staged = undefined; stagedLines = []; return { rows: [] }; }
+          if (sql === 'BEGIN ISOLATION LEVEL SERIALIZABLE') return { rows: [] };
+          if (sql === 'ROLLBACK') { if (rollbackFails) throw new Error('rollback failed'); staged = undefined; stagedLines = []; return { rows: [] }; }
           if (sql === 'COMMIT') {
             if (failCommit) throw new Error('commit failed');
+            if (retryCodes.length) throw Object.assign(new Error('serialization failure'), { code: retryCodes.shift() });
             if (staged) { rows.set(`${staged.user_id}:${staged.idempotency_key}`, staged); rows.set(staged.checkout_id, staged); lines.set(staged.checkout_id, stagedLines); }
+            if (ambiguousCommit) throw new Error('connection lost after commit');
             return { rows: [] };
           }
           if (sql.includes('INSERT INTO bookings')) {
@@ -81,7 +83,7 @@ function harness({ validation, failItemInsert = false, failCommit = false, relea
             return { rows: [] };
           }
           return { rows: [], rowCount: 0 };
-        }, release() {},
+        }, release: (destroy) => destroyed.push(Boolean(destroy)),
       };
     },
   };
@@ -89,7 +91,7 @@ function harness({ validation, failItemInsert = false, failCommit = false, relea
     acquire: async (_user, items) => {
       calls.acquire += 1; lockCalls.push(items);
       if (lockFails) throw Object.assign(new Error('unavailable'), { statusCode: 409 });
-      return { reservation_id: 'reservation-test', lock_tokens: [{ key: 'secret-key', lock_token: 'secret-token' }], expires_at: '2099-02-10T12:00:00.000Z' };
+      return { reservation_id: 'reservation-test', lock_tokens: [{ key: 'secret-key', lock_token: 'secret-token' }], expires_at: expiresAt };
     },
     release: async (...args) => { releases.push(args); if (releaseFails) throw new Error('release failed'); },
     confirm: async () => { calls.confirm += 1; },
@@ -97,7 +99,7 @@ function harness({ validation, failItemInsert = false, failCommit = false, relea
   const inventory = { validateAndReserve: validation || (async (_tx, items) => ({ status: 'validated_and_locked', items: normalized(items) })) };
   const service = new CheckoutService(pool, inventory, locks, new LockTokenCrypto());
   service.logger = { error: (line) => logs.push(JSON.parse(line)) };
-  return { service, pool, rows, lines, compensation, logs, lockCalls, releases, calls, locks };
+  return { service, pool, rows, lines, compensation, logs, lockCalls, releases, destroyed, calls, locks };
 }
 
 test('validates ticket, accommodation, and transport snake_case inputs and exact identifiers', () => {
@@ -171,6 +173,46 @@ test('validator error and booking item failure roll back the complete checkout a
   }
 });
 
+test('retries serialization failures up to three times under the same external inventory lock', async () => {
+  for (const code of ['40001', '40P01']) {
+    const h = harness({ retryCodes: [code] }); let validations = 0;
+    h.service.inventory.validateAndReserve = async (_tx, items) => { validations += 1; return { status: 'validated_and_locked', items: normalized(items) }; };
+    const result = await h.service.reserve(userId, { ...request, idempotency_key: `retry-${code}` });
+    assert.equal(result.status, 'unpaid'); assert.equal(validations, 2);
+    assert.equal(h.calls.acquire, 1); assert.equal(h.releases.length, 0);
+  }
+  const exhausted = harness({ retryCodes: ['40001', '40001', '40001'] });
+  await assert.rejects(exhausted.service.reserve(userId, { ...request, idempotency_key: 'retry-exhausted' }), { status: 503 });
+  assert.equal(exhausted.calls.acquire, 1); assert.equal(exhausted.releases.length, 1);
+});
+
+test('expired external lock is rejected before transaction start', async () => {
+  const h = harness({ expiresAt: '2001-02-10T12:00:00.000Z' });
+  await assert.rejects(h.service.reserve(userId, request), { status: 409 });
+  assert.equal(h.calls.acquire, 1); assert.equal(h.releases.length, 1);
+});
+
+test('rollback failure destroys the PostgreSQL connection', async () => {
+  const h = harness({ failItemInsert: true, rollbackFails: true });
+  await assert.rejects(h.service.reserve(userId, request), { status: 503 });
+  assert.ok(h.destroyed.includes(true)); assert.equal(h.releases.length, 1);
+});
+
+test('ambiguous commit reconciles a persisted checkout and retains its inventory hold', async () => {
+  const h = harness({ ambiguousCommit: true });
+  const result = await h.service.reserve(userId, request);
+  assert.equal(result.checkout_id, '123e4567-e89b-42d3-a456-426614174009');
+  assert.equal(h.releases.length, 0);
+});
+
+test('maps Nest style inventory errors structurally across package boundaries', async () => {
+  for (const [status, expected] of [[400, 400], [404, 404], [409, 409], [503, 503]]) {
+    const h = harness({ validation: async () => { throw { getStatus: () => status, getResponse: () => ({ statusCode: status, code: `INVENTORY_${status}` }) }; } });
+    await assert.rejects(h.service.reserve(userId, { ...request, idempotency_key: `structured-${status}` }), { status: expected });
+    assert.equal(h.releases.length, 1);
+  }
+});
+
 test('database connection failure and lock failure do not open a database transaction', async () => {
   const dbFailure = harness(); dbFailure.pool.connect = async () => { throw new Error('connection failed'); };
   await assert.rejects(dbFailure.service.reserve(userId, request), { status: 503 }); assert.equal(dbFailure.calls.acquire, 0);
@@ -185,6 +227,12 @@ test('same key returns the same persisted normalized checkout and rejects change
   const { idempotent: _first, ...stableFirst } = first; const { idempotent: _second, ...stableSecond } = second;
   assert.deepEqual(stableFirst, stableSecond);
   await assert.rejects(h.service.reserve(userId, { ...request, items: [{ ...ticket, quantity: 4 }] }), { status: 409 });
+  const duplicateKey = 'semantic-duplicate-001';
+  const duplicateLines = [{ ...ticket, quantity: 2 }, { ...ticket, quantity: 3 }];
+  const duplicate = harness();
+  const split = await duplicate.service.reserve(userId, { idempotency_key: duplicateKey, items: duplicateLines });
+  const merged = await duplicate.service.reserve(userId, { idempotency_key: duplicateKey, items: [{ ...ticket, quantity: 5 }] });
+  assert.equal(split.checkout_id, merged.checkout_id); assert.equal(duplicate.calls.acquire, 1);
 });
 
 test('concurrent identical keys serialize before acquiring the external inventory lock', async () => {

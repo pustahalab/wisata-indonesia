@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, HttpException, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { INVENTORY_LOCK, INVENTORY_VALIDATION, PG_POOL, type CheckoutItem, type InventoryDay, type InventoryLockPort, type InventoryLockResult, type InventoryValidationPort, type InventoryValidationResult } from '../contracts/checkout.types';
@@ -26,14 +26,15 @@ export class CheckoutService {
     if (!isUuid(userId)) throw new BadRequestException('Identitas pengguna terautentikasi tidak valid');
     userId = userId.toLowerCase();
     const request = validateCheckout(body);
-    const fingerprint = createHash('sha256').update(JSON.stringify(request.items.map(canonicalItem).sort())).digest('hex');
+    const expectedDays = expectedInventoryDays(request.items);
+    if (!expectedDays) throw new BadRequestException('Kebutuhan inventory harian tidak valid');
+    const fingerprint = createHash('sha256').update(JSON.stringify([...expectedDays.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, item]) => item))).digest('hex');
     const idempotencyIdentity = `${userId}:${request.idempotency_key}`;
     let client: PoolClient | undefined;
     let advisoryHeld = false;
     let lock: InventoryLockResult | undefined;
-    let transactionStarted = false;
-    let commitAttempted = false;
     let insertedCheckoutId: string | undefined;
+    let databaseCommitted = false;
     let destroyClient = false;
 
     try {
@@ -53,46 +54,15 @@ export class CheckoutService {
       }
       const encryptedTokens = this.tokenCrypto.encrypt(lock.lock_tokens);
 
-      await client.query('BEGIN');
-      transactionStarted = true;
-      const validated = await this.inventory.validateAndReserve(client, request.items);
-      if (!validInventoryResult(request.items, validated)) {
-        throw new ServiceUnavailableException('Inventory validation mengembalikan hasil yang tidak konsisten');
-      }
-      const inserted = await client.query<{ checkout_id: string }>(
-        `INSERT INTO bookings (
-           booking_code, user_id, total_amount, status, expires_at, idempotency_key,
-           request_fingerprint, inventory_reservation_id, inventory_reservation_status,
-           inventory_expires_at, inventory_lock_tokens_encrypted
-         ) VALUES ($1, $2, 0, 'unpaid', $3, $4, $5, $6, 'locked', $3, $7)
-         RETURNING id::text AS checkout_id`,
-        [`NG-${randomUUID().replaceAll('-', '').slice(0, 24).toUpperCase()}`, userId, lock.expires_at,
-          request.idempotency_key, fingerprint, lock.reservation_id, encryptedTokens],
-      );
-      insertedCheckoutId = inserted.rows[0]?.checkout_id;
-      if (!insertedCheckoutId) throw new ServiceUnavailableException('Database tidak mengembalikan checkout yang dibuat');
-      for (const item of validated.items) {
-        await client.query(
-          `INSERT INTO booking_items (booking_id, item_type, item_reference_id, visit_date, quantity, price_per_unit, subtotal, checkout_details)
-           VALUES ($1, $2, $3, $4::date, $5, 0, 0, $6::jsonb)`,
-          [insertedCheckoutId, item.item_type, item.item_reference_id, item.visit_date, item.quantity, JSON.stringify(item)],
-        );
-      }
-      commitAttempted = true;
-      await client.query('COMMIT');
-      transactionStarted = false;
+      insertedCheckoutId = await this.persistWithRetry(client, userId, request.items, request.idempotency_key, fingerprint, lock, encryptedTokens);
+      databaseCommitted = true;
       const created = await findById(client, insertedCheckoutId);
       if (!created) throw new ServiceUnavailableException('Checkout tersimpan tetapi tidak dapat dibaca');
       return await this.response(client, created, false);
     } catch (error) {
-      if (client && transactionStarted) {
-        await client.query('ROLLBACK').then(() => { transactionStarted = false; }).catch((rollbackError) => {
-          this.log('checkout_rollback_failed', rollbackError, { checkout_id: insertedCheckoutId });
-          destroyClient = true;
-        });
-      }
+      if (hasFlag(error, 'destroyClient')) destroyClient = true;
       // COMMIT errors can have an ambiguous outcome; inspect the idempotency row before releasing its Redis hold.
-      if (client && commitAttempted) {
+      if (client && isCommitOutcomeUnknown(error)) {
         try {
           const committed = await findByKey(client, userId, request.idempotency_key);
           if (committed) {
@@ -104,14 +74,13 @@ export class CheckoutService {
           throw new ServiceUnavailableException('Checkout outcome is being reconciled; retry with the same idempotency key');
         }
       }
+      if (databaseCommitted) {
+        this.log('checkout_committed_response_failed', error, { checkout_id: insertedCheckoutId });
+        throw new ServiceUnavailableException('Checkout tersimpan; ulangi dengan idempotency key yang sama');
+      }
       if (lock) await this.compensate(lock, request.idempotency_key, error);
-      if (error instanceof HttpException) throw error;
-      if (error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 409) {
-        throw new ConflictException('Inventory tidak tersedia');
-      }
-      if (error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 400) {
-        throw new BadRequestException('Inventory menolak request checkout');
-      }
+      const mappedError = mapInventoryError(error);
+      if (mappedError) throw mappedError;
       this.log('checkout_database_failed', error, { checkout_id: insertedCheckoutId });
       throw new ServiceUnavailableException('Checkout sementara tidak tersedia');
     } finally {
@@ -121,6 +90,58 @@ export class CheckoutService {
       }
       client?.release(destroyClient);
     }
+  }
+
+  private async persistWithRetry(
+    client: PoolClient, userId: string, items: readonly CheckoutItem[], idempotencyKey: string,
+    fingerprint: string, lock: InventoryLockResult, encryptedTokens: string,
+  ) {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      if (Date.parse(lock.expires_at) <= Date.now()) throw new ConflictException('Inventory lock kedaluwarsa sebelum checkout tersimpan');
+      let transactionStarted = false;
+      let commitAttempted = false;
+      try {
+        await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+        transactionStarted = true;
+        const validated = await this.inventory.validateAndReserve(client, items);
+        if (!validInventoryResult(items, validated)) throw new ServiceUnavailableException('Inventory validation mengembalikan hasil yang tidak konsisten');
+        const inserted = await client.query<{ checkout_id: string }>(
+          `INSERT INTO bookings (
+             booking_code, user_id, total_amount, status, expires_at, idempotency_key,
+             request_fingerprint, inventory_reservation_id, inventory_reservation_status,
+             inventory_expires_at, inventory_lock_tokens_encrypted
+           ) VALUES ($1, $2, 0, 'unpaid', $3, $4, $5, $6, 'locked', $3, $7)
+           RETURNING id::text AS checkout_id`,
+          [`NG-${randomUUID().replaceAll('-', '').slice(0, 24).toUpperCase()}`, userId, lock.expires_at,
+            idempotencyKey, fingerprint, lock.reservation_id, encryptedTokens],
+        );
+        const checkoutId = inserted.rows[0]?.checkout_id;
+        if (!checkoutId) throw new ServiceUnavailableException('Database tidak mengembalikan checkout yang dibuat');
+        for (const item of validated.items) {
+          await client.query(
+            `INSERT INTO booking_items (booking_id, item_type, item_reference_id, visit_date, quantity, price_per_unit, subtotal, checkout_details)
+             VALUES ($1, $2, $3, $4::date, $5, 0, 0, $6::jsonb)`,
+            [checkoutId, item.item_type, item.item_reference_id, item.visit_date, item.quantity, JSON.stringify(item)],
+          );
+        }
+        commitAttempted = true;
+        await client.query('COMMIT');
+        return checkoutId;
+      } catch (error) {
+        let rollbackSucceeded = !transactionStarted;
+        if (transactionStarted) {
+          try { await client.query('ROLLBACK'); rollbackSucceeded = true; }
+          catch (rollbackError) {
+            this.log('checkout_rollback_failed', rollbackError, { checkout_id: undefined });
+            throw markFlag(new ServiceUnavailableException('Checkout transaction tidak dapat dipulihkan'), 'destroyClient');
+          }
+        }
+        if (commitAttempted && !isRetryableTransactionError(error)) throw markCommitOutcomeUnknown(error);
+        if (!rollbackSucceeded || !isRetryableTransactionError(error) || attempt === 3) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20 * (2 ** (attempt - 1)) + Math.floor(Math.random() * 20)));
+      }
+    }
+    throw new ServiceUnavailableException('Checkout sementara tidak tersedia');
   }
 
   async confirmInventoryReservation(checkoutId: string) {
@@ -328,18 +349,51 @@ function addDays(date: string, days: number) {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-function canonicalItem(item: CheckoutItem) {
-  return JSON.stringify(item.item_type === 'ticket'
-    ? ['ticket', item.ticket_id, item.quantity, item.visit_date]
-    : item.item_type === 'accommodation'
-      ? ['accommodation', item.room_id, item.quantity, item.check_in, item.check_out]
-      : ['transport', item.transport_id, item.rental_scheme, item.price_unit, item.start_date, item.end_date, item.quantity]);
-}
-
 function errorCode(error: unknown) {
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') return error.code.slice(0, 64);
+  const response = errorResponse(error);
+  if (response && typeof response === 'object' && 'code' in response && typeof response.code === 'string') return response.code.slice(0, 64);
   return error instanceof Error ? error.name : 'UNKNOWN';
 }
+
+function errorResponse(error: unknown): unknown {
+  if (!error || typeof error !== 'object' || !('getResponse' in error) || typeof error.getResponse !== 'function') return undefined;
+  try { return error.getResponse(); } catch { return undefined; }
+}
+
+function mapInventoryError(error: unknown): HttpException | undefined {
+  if (error instanceof HttpException) return error;
+  const response = errorResponse(error);
+  const status = error && typeof error === 'object' && 'getStatus' in error && typeof error.getStatus === 'function'
+    ? Number(error.getStatus())
+    : error && typeof error === 'object' && 'statusCode' in error ? Number(error.statusCode)
+      : response && typeof response === 'object' && 'statusCode' in response ? Number(response.statusCode) : 0;
+  if (status === 400 || status === 422) return new BadRequestException('Inventory menolak request checkout');
+  if (status === 404) return new NotFoundException('Inventory tidak ditemukan');
+  if (status === 409) return new ConflictException('Inventory tidak tersedia');
+  if (status === 429 || status >= 500) return new ServiceUnavailableException('Inventory sementara tidak tersedia');
+  return undefined;
+}
+
+function isRetryableTransactionError(error: unknown) {
+  return error && typeof error === 'object' && 'code' in error && ['40001', '40P01'].includes(String(error.code));
+}
+
+function markCommitOutcomeUnknown(error: unknown) {
+  const wrapped = new Error('Checkout commit outcome is unknown', { cause: error });
+  return markFlag(wrapped, 'commitOutcomeUnknown');
+}
+
+function markFlag<T extends object>(value: T, flag: string): T {
+  Object.defineProperty(value, flag, { value: true });
+  return value;
+}
+
+function hasFlag(value: unknown, flag: string) {
+  return !!value && typeof value === 'object' && flag in value;
+}
+
+function isCommitOutcomeUnknown(value: unknown) { return hasFlag(value, 'commitOutcomeUnknown'); }
 
 async function findByKey(client: PoolClient, userId: string, key: string) {
   const result = await client.query<CheckoutRow>(
