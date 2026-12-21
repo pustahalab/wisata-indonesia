@@ -59,6 +59,7 @@ function harness({ validation, failItemInsert = false, failCommit = false, ambig
             return { rows: [{ pg_advisory_unlock: true }] };
           }
           if (sql === 'BEGIN ISOLATION LEVEL SERIALIZABLE') return { rows: [] };
+          if (sql.includes('statement_timestamp() AS now')) return { rows: [{ now: new Date() }] };
           if (sql === 'ROLLBACK') { if (rollbackFails) throw new Error('rollback failed'); staged = undefined; stagedLines = []; return { rows: [] }; }
           if (sql === 'COMMIT') {
             if (failCommit) throw new Error('commit failed');
@@ -79,7 +80,10 @@ function harness({ validation, failItemInsert = false, failCommit = false, ambig
           if (sql.includes('FROM bookings WHERE id =')) return { rows: rows.has(params[0]) ? [rows.get(params[0])] : [] };
           if (sql.includes('FROM booking_items')) return { rows: (lines.get(params[0]) || []).map((checkout_details) => ({ checkout_details })) };
           if (sql.includes('UPDATE bookings')) {
-            const stored = rows.get(params[0]); if (stored) stored.inventory_reservation_status = sql.includes("'expired'") ? 'expired' : params[1];
+            const stored = rows.get(params[0]); if (stored) {
+              stored.inventory_reservation_status = sql.includes("'expired'") ? 'expired' : params[1];
+              if (params[2] === 'release' || sql.includes("status = 'cancelled'")) stored.status = 'cancelled';
+            }
             return { rows: [] };
           }
           return { rows: [], rowCount: 0 };
@@ -190,6 +194,15 @@ test('expired external lock is rejected before transaction start', async () => {
   const h = harness({ expiresAt: '2001-02-10T12:00:00.000Z' });
   await assert.rejects(h.service.reserve(userId, request), { status: 409 });
   assert.equal(h.calls.acquire, 1); assert.equal(h.releases.length, 1);
+});
+
+test('lock expiry during validation rolls back instead of committing checkout rows', async () => {
+  const h = harness({ expiresAt: new Date(Date.now() + 25).toISOString(), validation: async (_tx, items) => {
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    return { status: 'validated_and_locked', items: normalized(items) };
+  } });
+  await assert.rejects(h.service.reserve(userId, request), { status: 409 });
+  assert.equal(h.rows.size, 0); assert.equal(h.releases.length, 1);
 });
 
 test('rollback failure destroys the PostgreSQL connection', async () => {

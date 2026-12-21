@@ -62,12 +62,20 @@ export class CheckoutService {
     } catch (error) {
       if (hasFlag(error, 'destroyClient')) destroyClient = true;
       // COMMIT errors can have an ambiguous outcome; inspect the idempotency row before releasing its Redis hold.
-      if (client && isCommitOutcomeUnknown(error)) {
+      if (isCommitOutcomeUnknown(error)) {
         try {
-          const committed = await findByKey(client, userId, request.idempotency_key);
-          if (committed) {
-            this.assertSameRequest(committed, fingerprint);
-            return await this.response(client, committed, false);
+          // The original connection may have lost protocol state with COMMIT. Reconcile
+          // through a fresh pool connection so an unread ReadyForQuery cannot mislead us.
+          const reconcileClient = await this.db.connect();
+          let committed: CheckoutRow | undefined;
+          try {
+            committed = await findByKey(reconcileClient, userId, request.idempotency_key);
+            if (committed) {
+              this.assertSameRequest(committed, fingerprint);
+              return await this.response(reconcileClient, committed, false);
+            }
+          } finally {
+            reconcileClient.release();
           }
         } catch (lookupError) {
           this.log('checkout_commit_outcome_unknown', lookupError, { checkout_id: insertedCheckoutId });
@@ -124,6 +132,11 @@ export class CheckoutService {
             [checkoutId, item.item_type, item.item_reference_id, item.visit_date, item.quantity, JSON.stringify(item)],
           );
         }
+        // Compare with PostgreSQL's clock after all writes and immediately before COMMIT.
+        const { rows: clockRows } = await client.query<{ now: Date }>('SELECT statement_timestamp() AS now');
+        if (!clockRows[0]?.now || Date.parse(lock.expires_at) <= new Date(clockRows[0].now).getTime()) {
+          throw new ConflictException('Inventory lock kedaluwarsa sebelum checkout tersimpan');
+        }
         commitAttempted = true;
         await client.query('COMMIT');
         return checkoutId;
@@ -133,7 +146,10 @@ export class CheckoutService {
           try { await client.query('ROLLBACK'); rollbackSucceeded = true; }
           catch (rollbackError) {
             this.log('checkout_rollback_failed', rollbackError, { checkout_id: undefined });
-            throw markFlag(new ServiceUnavailableException('Checkout transaction tidak dapat dipulihkan'), 'destroyClient');
+            const failure = new ServiceUnavailableException('Checkout transaction tidak dapat dipulihkan');
+            markFlag(failure, 'destroyClient');
+            if (commitAttempted) throw markFlag(markCommitOutcomeUnknown(failure), 'destroyClient');
+            throw failure;
           }
         }
         if (commitAttempted && !isRetryableTransactionError(error)) throw markCommitOutcomeUnknown(error);
@@ -186,15 +202,25 @@ export class CheckoutService {
     const identity = `checkout-lifecycle:${checkoutId}`;
     let held = false;
     let destroyClient = false;
+    let commitAttempted = false;
     try {
       client = await this.db.connect();
       await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [identity]);
       held = true;
-      const row = await findById(client, checkoutId);
+      await client.query('BEGIN');
+      const row = await findById(client, checkoutId, true);
       if (!row) throw new ConflictException('Checkout tidak ditemukan');
       const terminal = operation === 'confirm' ? 'confirmed' : 'released';
-      if (operation === 'release' && row.inventory_reservation_status === 'expired') return await this.response(client, row, true);
-      if (row.inventory_reservation_status === terminal) return await this.response(client, row, true);
+      if (operation === 'release' && row.inventory_reservation_status === 'expired') {
+        commitAttempted = true;
+        await client.query('COMMIT');
+        return await this.response(client, row, true);
+      }
+      if (row.inventory_reservation_status === terminal) {
+        commitAttempted = true;
+        await client.query('COMMIT');
+        return await this.response(client, row, true);
+      }
       if (operation === 'confirm' && row.status !== 'paid') {
         throw new ConflictException('Inventory hanya dapat dikonfirmasi setelah booking berstatus paid');
       }
@@ -204,21 +230,62 @@ export class CheckoutService {
       }
       if (row.inventory_reservation_status !== 'locked' || !row.lock_tokens_encrypted) throw new ConflictException('Reservation tidak lagi aktif');
       if (isExpired) {
-        await client.query(`UPDATE bookings SET inventory_reservation_status = 'expired', inventory_lock_tokens_encrypted = NULL WHERE id = $1`, [checkoutId]);
+        await client.query(`UPDATE bookings SET status = 'cancelled', inventory_reservation_status = 'expired', inventory_lock_tokens_encrypted = NULL WHERE id = $1`, [checkoutId]);
         if (operation === 'release') {
           row.inventory_reservation_status = 'expired';
           row.lock_tokens_encrypted = null;
+          commitAttempted = true;
+          await client.query('COMMIT');
           return await this.response(client, row, false);
         }
         throw new ConflictException('Inventory reservation telah kedaluwarsa');
       }
       const tokens = this.tokenCrypto.decrypt<InventoryLockResult['lock_tokens']>(row.lock_tokens_encrypted);
       await this.locks[operation](row.reservation_id, tokens);
-      await client.query(`UPDATE bookings SET inventory_reservation_status = $2, inventory_lock_tokens_encrypted = NULL WHERE id = $1`, [checkoutId, terminal]);
+      await client.query(
+        `UPDATE bookings
+         SET inventory_reservation_status = $2,
+             status = CASE WHEN $3 = 'release' THEN 'cancelled' ELSE status END,
+             inventory_lock_tokens_encrypted = NULL
+         WHERE id = $1`, [checkoutId, terminal, operation],
+      );
+      commitAttempted = true;
+      await client.query('COMMIT');
       const updated = await findById(client, checkoutId);
       if (!updated) throw new ServiceUnavailableException('Checkout lifecycle tidak dapat dibaca');
       return await this.response(client, updated, false);
     } catch (error) {
+      let rollbackFailed = false;
+      if (client && typeof client.getTransactionStatus === 'function' &&
+          (client.getTransactionStatus() === 'T' || client.getTransactionStatus() === 'E')) {
+        try { await client.query('ROLLBACK'); }
+        catch (rollbackError) {
+          this.log('checkout_lifecycle_rollback_failed', rollbackError, { checkout_id: checkoutId });
+          destroyClient = true;
+          rollbackFailed = true;
+        }
+      }
+      if (commitAttempted || rollbackFailed) {
+        destroyClient = true;
+        try {
+          const reconcileClient = await this.db.connect();
+          try {
+            const reconciled = await findById(reconcileClient, checkoutId);
+            const terminal = operation === 'confirm' ? 'confirmed' : 'released';
+            if (reconciled && reconciled.inventory_reservation_status === terminal) {
+              return await this.response(reconcileClient, reconciled, true);
+            }
+            if (operation === 'release' && reconciled?.inventory_reservation_status === 'expired') {
+              return await this.response(reconcileClient, reconciled, true);
+            }
+          } finally {
+            reconcileClient.release();
+          }
+        } catch (reconcileError) {
+          this.log('checkout_lifecycle_reconciliation_failed', reconcileError, { checkout_id: checkoutId });
+        }
+        throw new ServiceUnavailableException('Inventory lifecycle outcome harus direkonsiliasi; ulangi operasi dengan checkout_id yang sama');
+      }
       if (error instanceof HttpException) throw error;
       this.log(`checkout_inventory_${operation}_failed`, error, { checkout_id: checkoutId });
       throw new ServiceUnavailableException('Inventory reservation lifecycle sementara tidak tersedia');
@@ -405,12 +472,12 @@ async function findByKey(client: PoolClient, userId: string, key: string) {
   return result.rows[0];
 }
 
-async function findById(client: PoolClient, checkoutId: string) {
+async function findById(client: PoolClient, checkoutId: string, forUpdate = false) {
   const result = await client.query<CheckoutRow>(
     `SELECT id::text AS checkout_id, booking_code, status, expires_at, idempotency_key,
        request_fingerprint, inventory_reservation_id AS reservation_id, inventory_reservation_status,
        inventory_lock_tokens_encrypted AS lock_tokens_encrypted
-     FROM bookings WHERE id = $1`, [checkoutId],
+     FROM bookings WHERE id = $1${forUpdate ? ' FOR UPDATE' : ''}`, [checkoutId],
   );
   return result.rows[0];
 }

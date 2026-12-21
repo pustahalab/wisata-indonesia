@@ -1,6 +1,6 @@
 # Issue #27 · Laporan pengujian inventory
 
-Pengujian pada branch `cllacrcs-patch-1`, basis `09bba0c`, dengan perubahan inventory lokal. Lingkungan Windows, Node.js 24.18.0, npm 11.16.0, TypeScript 5.9.3, NestJS 11.2.14, pg dan @types/pg 8.23.1, serta PostgreSQL 16.16 lokal sementara.
+Pengujian pada branch `cllacrcs-patch-1` dengan perubahan Sprint 6 yang belum di-commit di atas `e8d033a`. Lingkungan Windows, Node.js 24.18.0, npm 11.16.0, TypeScript 5.9.3, NestJS 11.2.14, pg dan @types/pg 8.23.1, serta PostgreSQL 16.16 lokal sementara.
 
 | Perintah | Hasil aktual |
 | --- | --- |
@@ -10,6 +10,11 @@ Pengujian pada branch `cllacrcs-patch-1`, basis `09bba0c`, dengan perubahan inve
 | `npm.cmd run test:unit` | 36 lulus, 0 gagal, 0 dilewati |
 | `npm.cmd run test:integration` | 18 lulus, 0 gagal, 0 dilewati |
 | `npm.cmd test` | **54 lulus, 0 gagal, 0 dilewati** |
+| Checkout `npm.cmd ci` | 45 package terpasang dari lockfile checkout |
+| Checkout `npm.cmd run typecheck` | Lulus tanpa diagnostik |
+| Checkout `npm.cmd run build` | Lulus |
+| Checkout `npm.cmd test` | **20 lulus, 0 gagal, 0 dilewati** |
+| Checkout `npm.cmd run test:integration` | **8 lulus, 0 gagal, 0 dilewati** |
 
 Total gabungan mencakup kedua kelompok tes. Pemeriksaan tambahan lintas package di bawah dilaporkan terpisah.
 
@@ -40,14 +45,9 @@ Kelima tes konkurensi memeriksa `pg_blocking_pids` sebelum commit. Jaminan ini b
 
 ## Pemeriksaan lintas package
 
-Tarball hasil `npm pack` dipasang pada salinan sementara checkout `9b59764`. Build checkout lulus. `npm ls @nestjs/common pg` menunjukkan satu runtime untuk masing-masing dependensi. Nest TestingModule memuat CheckoutService asli, InventoryModule dari tarball, pool PostgreSQL nyata, dan adapter lock tiruan.
+Combined suite di [checkout.integration.test.js](../../multi-partner-checkout/test/checkout.integration.test.js) membangun package inventory lalu menggunakan CheckoutService, InventoryValidationService dan tiga repository PostgreSQL asli. Setiap kasus membuat schema sementara bernama acak, menerapkan migration checkout dan stok kendaraan, lalu menjatuhkan schema tersebut.
 
-1. Pemilik mengisi stok hari pertama saja. Pemanggilan reserve gagal dengan `TRANSPORT_STOCK_UNAVAILABLE` dan tidak meninggalkan booking.
-2. Setelah pemilik mengisi hari kedua, checkout tiket, kamar dan kendaraan menghasilkan satu booking unpaid dan lima detail harian.
-3. Replay dengan idempotency key yang sama mengembalikan ID yang sama tanpa detail ekstra.
-4. Upaya menjadikan stok nol pada tanggal yang masih ditahan ditolak dengan `TRANSPORT_STOCK_IN_USE`.
-
-Pemeriksaan ini dilakukan sekali di luar suite npm. Redis nyata, endpoint HTTP, autentikasi host, gateway pembayaran, skema deployment penuh dan stok fisik mitra tidak diuji.
+Combined suite membuktikan mixed ticket/room/transport checkout dan lima baris harian, replay idempotent serta konflik payload, rollback untuk stok hilang dan kegagalan insert setelah sebagian detail, expiry sebelum commit, concurrent ticket checkout tanpa overselling, penggunaan unpaid aktif, ignored cancelled/expired usage, dan release gagal yang dapat diulang hingga status booking cancelled. Adapter lock eksternal memakai fake, jadi Redis nyata, HTTP Squad 5, autentikasi host, payment gateway dan stok fisik mitra tidak diuji.
 
 ## Menjalankan ulang
 
