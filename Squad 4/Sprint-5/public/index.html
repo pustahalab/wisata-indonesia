@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Extranet Mitra NusantaraGo</title>
+<style>
+  :root { --bg:#f6f7f4; --card:#fff; --ink:#1f2a24; --mut:#6b7a72; --line:#dfe5e0; --brand:#0f6b4f; --brand2:#e8f3ee;
+          --ok:#dff1e6; --part:#fdf0d5; --full:#f9d9d6; --closed:#e5e7e6; --sel:#0f6b4f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141a17; --card:#1c2420; --ink:#e8efe9; --mut:#93a39a; --line:#2c3832; --brand:#4fc79a; --brand2:#20332b;
+          --ok:#1f3a2d; --part:#4a3d1c; --full:#4a2724; --closed:#2b312e; --sel:#4fc79a; } }
+  * { box-sizing:border-box } body { margin:0; font:15px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--ink) }
+  header { padding:14px 16px; background:var(--card); border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+  header h1 { font-size:17px; margin:0; flex:1 } label { font-size:13px; color:var(--mut); display:block; margin-bottom:3px }
+  input,select,button { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink) }
+  button { cursor:pointer; background:var(--brand); color:#fff; border-color:var(--brand); font-weight:600 } button.ghost { background:transparent; color:var(--brand) }
+  main { max-width:1000px; margin:0 auto; padding:16px; display:grid; gap:16px }
+  .tabs { display:flex; gap:8px } .tabs button { background:var(--card); color:var(--ink); border-color:var(--line) } .tabs button.on { background:var(--brand); color:#fff; border-color:var(--brand) }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px } .card h2 { font-size:15px; margin:0 0 10px }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; align-items:end }
+  .items { display:flex; flex-wrap:wrap; gap:8px } .chip { padding:8px 12px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--ink); font-weight:500 }
+  .chip.on { background:var(--brand2); border-color:var(--brand); color:var(--brand) }
+  .cal { display:grid; grid-template-columns:repeat(7,1fr); gap:4px } .dow { text-align:center; font-size:12px; color:var(--mut); padding:2px 0 }
+  .day { min-height:64px; border-radius:8px; padding:4px 6px; font-size:12px; border:2px solid transparent; cursor:pointer; background:var(--ok); text-align:left; color:var(--ink) }
+  .day b { font-size:13px } .day small { display:block; color:var(--mut) } .day.part { background:var(--part) } .day.full { background:var(--full) } .day.closed { background:var(--closed) }
+  .day.sel { border-color:var(--sel) } .day.blank { visibility:hidden } .day.past { opacity:.45; cursor:not-allowed }
+  .legend { display:flex; gap:12px; flex-wrap:wrap; font-size:12px; color:var(--mut); margin-top:8px } .legend i { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:4px; vertical-align:-1px }
+  .nav { display:flex; align-items:center; gap:8px; margin-bottom:8px } .nav strong { flex:1; text-align:center }
+  #msg { position:sticky; bottom:12px; margin:0 16px; padding:10px 14px; border-radius:10px; display:none } #msg.ok { display:block; background:var(--ok) } #msg.err { display:block; background:var(--full) }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap } .mut { color:var(--mut); font-size:13px } .hide { display:none }
+</style>
+</head>
+<body>
+<header>
+  <h1>Extranet Mitra NusantaraGo</h1>
+  <div><label for="owner">ID pemilik (sementara)</label><input id="owner" value="owner-demo" aria-label="ID pemilik"></div>
+</header>
+<main>
+  <div class="tabs" role="tablist">
+    <button class="on" id="tabA" role="tab" aria-selected="true">Penginapan (kalender kamar)</button>
+    <button id="tabT" role="tab" aria-selected="false">Transportasi lokal</button>
+  </div>
+
+  <section id="pA">
+    <div class="card"><h2>Properti &amp; tipe kamar</h2>
+      <div class="items" id="listA"></div>
+      <details style="margin-top:10px"><summary>Tambah penginapan / tipe kamar</summary>
+        <div class="grid" style="margin-top:10px">
+          <div><label>Nama penginapan</label><input id="aName"></div>
+          <div><label>Jenis</label><select id="aType"><option>homestay</option><option>guesthouse</option><option>villa</option><option>glamping</option><option>hotel</option></select></div>
+          <div><label>Alamat</label><input id="aAddr"></div>
+          <div><button id="aAdd">Simpan penginapan</button></div>
+        </div>
+        <div class="grid" style="margin-top:10px">
+          <div><label>Tipe kamar</label><input id="rType"></div><div><label>Kapasitas (orang)</label><input id="rCap" type="number" min="1" value="2"></div>
+          <div><label>Jumlah kamar</label><input id="rTot" type="number" min="1" value="2"></div><div><label>Harga dasar / malam</label><input id="rPrice" type="number" min="0" value="300000"></div>
+          <div><button id="rAdd" class="ghost">Tambah kamar ke penginapan yang dipilih</button></div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section id="pT" class="hide">
+    <div class="card"><h2>Armada</h2>
+      <div class="items" id="listT"></div>
+      <details style="margin-top:10px"><summary>Tambah armada</summary>
+        <div class="grid" style="margin-top:10px">
+          <div><label>Nama layanan</label><input id="tName"></div>
+          <div><label>Jenis kendaraan</label><select id="tType"><option>mobil</option><option>jip</option><option>kapal</option><option>motor</option><option>bus</option></select></div>
+          <div><label>Skema sewa</label><select id="tScheme"><option value="with_driver">dengan sopir</option><option value="without_driver">lepas kunci</option><option value="per_route">per rute</option></select></div>
+          <div><label>Satuan harga</label><select id="tUnit"><option value="per_day">per hari</option><option value="per_trip">per trip</option><option value="per_hour">per jam</option></select></div>
+          <div><label>Rute (skema per rute)</label><input id="tRoute"></div>
+          <div><label>Kapasitas</label><input id="tCap" type="number" min="1" value="4"></div>
+          <div><label>Jumlah unit</label><input id="tUnits" type="number" min="1" value="1"></div>
+          <div><label>Harga dasar</label><input id="tPrice" type="number" min="0" value="500000"></div>
+          <div><label>Alamat</label><input id="tAddr"></div>
+          <div><button id="tAdd">Simpan armada</button></div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="card" id="calCard">
+    <h2 id="calTitle">Kalender</h2>
+    <div id="calEmpty" class="mut">Pilih kamar / armada di atas.</div>
+    <div id="calBox" class="hide">
+      <div class="nav"><button class="ghost" id="prev" aria-label="Bulan sebelumnya">‹</button><strong id="month"></strong><button class="ghost" id="next" aria-label="Bulan berikutnya">›</button></div>
+      <div class="cal" id="cal"></div>
+      <div class="legend"><span><i style="background:var(--ok)"></i>tersedia</span><span><i style="background:var(--part)"></i>sebagian terpesan</span><span><i style="background:var(--full)"></i>penuh</span><span><i style="background:var(--closed)"></i>ditutup</span></div>
+      <p class="mut" id="selInfo">Klik satu tanggal, atau klik tanggal awal lalu tanggal akhir untuk memilih rentang.</p>
+      <div class="grid">
+        <div><label id="lblTot">Jumlah tersedia</label><input id="fTot" type="number" min="0" placeholder="tidak diubah"></div>
+        <div><label>Harga (Rp)</label><input id="fPrice" type="number" min="0" placeholder="tidak diubah"></div>
+        <div><label>Status</label><select id="fClosed"><option value="">tidak diubah</option><option value="false">buka</option><option value="true">tutup</option></select></div>
+        <div class="row"><button id="apply">Terapkan ke tanggal terpilih</button><button id="resetPrice" class="ghost" title="Kembalikan ke harga dasar">Harga dasar</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="msg" role="status" aria-live="polite"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { tab: 'A', accs: [], rooms: {}, vehicles: [], sel: null, month: new Date(), from: null, to: null, days: {} };
+const iso = (d) => d.toISOString().slice(0, 10);
+const todayIso = iso(new Date());
+const rp = (n) => 'Rp' + Number(n).toLocaleString('id-ID');
+function say(text, ok = true) { const m = $('msg'); m.textContent = text; m.className = ok ? 'ok' : 'err'; clearTimeout(say.t); say.t = setTimeout(() => m.className = '', 4500); }
+async function api(method, path, body) {
+  const r = await fetch('/api/v1' + path, { method, headers: { 'content-type': 'application/json', 'x-owner-id': $('owner').value.trim() }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.message || j.code || 'Gagal');
+  return j.data;
+}
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { say(e.message, false); } };
+
+// ---- daftar milik pemilik ----
+async function loadLists() {
+  state.accs = (await api('GET', '/extranet/accommodations')).accommodations;
+  state.vehicles = (await api('GET', '/extranet/transport')).vehicles;
+  if (!state.accId && state.accs[0]) state.accId = state.accs[0].accommodation_id;
+  render();
+}
+function render() {
+  $('listA').innerHTML = ''; $('listT').innerHTML = '';
+  state.accs.forEach((a) => {
+    const g = document.createElement('div'); g.style.width = '100%';
+    const h = document.createElement('div'); h.className = 'mut'; h.textContent = `${a.name} (${a.accommodation_type})`;
+    const pick = document.createElement('button'); pick.className = 'chip' + (state.accId === a.accommodation_id ? ' on' : ''); pick.textContent = 'Pilih untuk tambah kamar';
+    pick.onclick = () => { state.accId = a.accommodation_id; render(); }; h.append(' · ', pick);
+    const row = document.createElement('div'); row.className = 'items';
+    a.rooms.forEach((o) => { const b = document.createElement('button'); b.className = 'chip' + (state.sel?.id === o.room_id ? ' on' : '');
+      b.textContent = `${o.room_type} · ${o.total_rooms} kamar · ${o.capacity} org`; b.onclick = () => select('A', o.room_id, `${a.name} · ${o.room_type}`); row.append(b); });
+    if (!a.rooms.length) row.innerHTML = '<span class="mut">Belum ada tipe kamar.</span>';
+    g.append(h, row); $('listA').append(g);
+  });
+  if (!state.accs.length) $('listA').innerHTML = '<span class="mut">Belum ada penginapan untuk ID pemilik ini.</span>';
+  state.vehicles.forEach((v) => { const b = document.createElement('button'); b.className = 'chip' + (state.sel?.id === v.transport_id ? ' on' : '');
+    b.textContent = `${v.service_name} · ${v.vehicle_type} · ${v.capacity} org · ${v.units_total} unit`; b.onclick = () => select('T', v.transport_id, v.service_name); $('listT').append(b); });
+  if (!state.vehicles.length) $('listT').innerHTML = '<span class="mut">Belum ada armada untuk ID pemilik ini.</span>';
+}
+async function select(kind, id, name) { state.sel = { kind, id, name }; state.from = state.to = null; await loadCal(); render(); }
+
+// ---- kalender ----
+async function loadCal() {
+  if (!state.sel) return;
+  const y = state.month.getFullYear(), m = state.month.getMonth();
+  const first = new Date(Date.UTC(y, m, 1)), last = new Date(Date.UTC(y, m + 1, 0));
+  const path = state.sel.kind === 'A' ? `/extranet/rooms/${state.sel.id}/calendar` : `/extranet/transport/${state.sel.id}/calendar`;
+  const data = await api('GET', `${path}?from=${iso(first)}&to=${iso(last)}`);
+  state.days = Object.fromEntries(data.days.map((d) => [d.date, d]));
+  $('calEmpty').classList.add('hide'); $('calBox').classList.remove('hide');
+  $('calTitle').textContent = 'Kalender · ' + state.sel.name;
+  $('lblTot').textContent = state.sel.kind === 'A' ? 'Jumlah kamar tersedia (total)' : 'Jumlah unit tersedia (total)';
+  $('month').textContent = first.toLocaleDateString('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const cal = $('cal'); cal.innerHTML = '';
+  ['Sen','Sel','Rab','Kam','Jum','Sab','Min'].forEach((n) => { const d = document.createElement('div'); d.className = 'dow'; d.textContent = n; cal.append(d); });
+  for (let i = 0; i < (first.getUTCDay() + 6) % 7; i++) { const e = document.createElement('div'); e.className = 'day blank'; cal.append(e); }
+  for (let n = 1; n <= last.getUTCDate(); n++) {
+    const key = iso(new Date(Date.UTC(y, m, n))), d = state.days[key];
+    const total = d.total_rooms ?? d.units_total;
+    const el = document.createElement('button'); el.type = 'button';
+    el.className = 'day' + (d.closed ? ' closed' : d.available === 0 ? ' full' : d.booked > 0 ? ' part' : '') + (key < todayIso ? ' past' : '') + (inSel(key) ? ' sel' : '');
+    el.innerHTML = `<b>${n}</b><small>${d.closed ? 'tutup' : d.available + '/' + total + ' sedia'}</small><small>${rp(d.price)}</small>`;
+    el.setAttribute('aria-label', `${key}: ${d.closed ? 'ditutup' : d.available + ' dari ' + total + ' tersedia'}, ${rp(d.price)}`);
+    if (key >= todayIso) el.onclick = () => pick(key);
+    cal.append(el);
+  }
+  $('selInfo').textContent = state.from ? `Terpilih: ${state.from}${state.to && state.to !== state.from ? ' s/d ' + state.to : ''}` : 'Klik satu tanggal, atau klik tanggal awal lalu tanggal akhir untuk memilih rentang.';
+}
+const inSel = (k) => state.from && k >= state.from && k <= (state.to || state.from);
+function pick(key) {
+  if (!state.from || (state.from && state.to) || key < state.from) { state.from = key; state.to = null; } else { state.to = key; }
+  loadCal();
+}
+$('prev').onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() - 1, 1); guard(loadCal)(); };
+$('next').onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 1); guard(loadCal)(); };
+async function applyPatch(patch) {
+  if (!state.sel || !state.from) return say('Pilih tanggal dulu', false);
+  const body = { from: state.from, to: state.to || state.from, ...patch };
+  const path = state.sel.kind === 'A' ? `/extranet/rooms/${state.sel.id}/calendar` : `/extranet/transport/${state.sel.id}/calendar`;
+  const r = await api('PUT', path, body);
+  say(`Kalender diperbarui (${r.updated_dates} tanggal)`); await loadCal();
+}
+$('apply').onclick = guard(async () => {
+  const patch = {}, k = state.sel.kind;
+  if ($('fTot').value !== '') patch[k === 'A' ? 'total_rooms' : 'units_total'] = Number($('fTot').value);
+  if ($('fPrice').value !== '') patch.price = Number($('fPrice').value);
+  if ($('fClosed').value !== '') patch.closed = $('fClosed').value === 'true';
+  await applyPatch(patch);
+});
+$('resetPrice').onclick = guard(() => applyPatch({ price: null }));
+
+// ---- tambah data ----
+$('aAdd').onclick = guard(async () => {
+  const a = await api('POST', '/extranet/accommodations', { name: $('aName').value, accommodation_type: $('aType').value, address: $('aAddr').value });
+  state.accId = a.accommodation_id; say('Penginapan disimpan. Tambahkan tipe kamar.'); await loadLists();
+});
+$('rAdd').onclick = guard(async () => {
+  if (!state.accId) throw new Error('Pilih penginapan dulu');
+  await api('POST', `/extranet/accommodations/${state.accId}/rooms`, { room_type: $('rType').value, capacity: +$('rCap').value, total_rooms: +$('rTot').value, base_price: +$('rPrice').value });
+  say('Tipe kamar disimpan'); await loadLists();
+});
+$('tAdd').onclick = guard(async () => {
+  const body = { service_name: $('tName').value, vehicle_type: $('tType').value, rental_scheme: $('tScheme').value, price_unit: $('tUnit').value,
+    capacity: +$('tCap').value, units_total: +$('tUnits').value, base_price: +$('tPrice').value, address: $('tAddr').value };
+  if (body.rental_scheme === 'per_route') { body.route = $('tRoute').value; body.price_unit = 'per_trip'; }
+  await api('POST', '/extranet/transport', body); say('Armada disimpan'); await loadLists();
+});
+$('tabA').onclick = () => tab('A'); $('tabT').onclick = () => tab('T');
+function tab(t) { state.tab = t; $('pA').classList.toggle('hide', t !== 'A'); $('pT').classList.toggle('hide', t !== 'T');
+  $('tabA').classList.toggle('on', t === 'A'); $('tabT').classList.toggle('on', t === 'T'); $('tabA').setAttribute('aria-selected', t === 'A'); $('tabT').setAttribute('aria-selected', t === 'T'); }
+$('owner').onchange = () => { state.sel = null; state.accId = null; $('calBox').classList.add('hide'); $('calEmpty').classList.remove('hide'); guard(loadLists)(); };
+guard(loadLists)();
+</script>
+</body>
+</html>

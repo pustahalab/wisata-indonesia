@@ -1,0 +1,12 @@
+{
+  "name": "nusantarago-squad4-sprint5",
+  "version": "1.0.0",
+  "description": "Extranet penginapan lokal (kalender kamar) & marketplace transportasi lokal - Sprint 5 Squad 4",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "coverage": "node --test --experimental-test-coverage"
+  },
+  "engines": { "node": ">=20" }
+}
