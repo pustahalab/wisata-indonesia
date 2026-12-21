@@ -2,25 +2,27 @@
 
 `InventoryValidationService.validateAndReserve(tx, items)` memvalidasi dan mengunci stok selama transaksi pemanggil. Hasil `validated_and_locked` belum menyimpan reservasi. Service hanya menjalankan SELECT lewat satu `pg.PoolClient`. Hanya pemanggil yang membuka transaksi, menulis booking, melakukan commit atau rollback dan melepas client.
 
-## Integrasi NestJS
+## Package dan integrasi NestJS
 
-Kontrak final tim berada di [inventory.types.ts](../src/inventory/inventory.types.ts). Edward perlu menyesuaikan [InventoryValidationPort](../../multi-partner-checkout/src/contracts/checkout.types.ts) agar memakai tipe yang sama. Gunakan satu hasil build inventory untuk tipe dan kelas runtime. Kedua proyek mempunyai `rootDir: src` terpisah. Hindari mengimpor langsung file TS di luar rootDir proyek checkout.
+Kontrak final tim berada di [inventory.types.ts](../src/inventory/inventory.types.ts). Package privat `nusantarago-squad2-inventory` mengekspor [InventoryModule](../src/inventory/inventory.module.ts), service, ketiga repository, `InventoryError`, tipe kontrak, `normalizeItems` dan token konfigurasi melalui [src/index.ts](../src/index.ts). Tidak ada server, controller, pool atau tahap bootstrap.
 
-Contoh provider yang harus terlihat di scope `CheckoutModule` setelah penyesuaian port, baik melalui registrasi lokal maupun ekspor modul yang diimpor.
+Dari `Squad-2/Sprint-6/production-api`, jalankan `npm ci`, `npm run build` lalu `npm pack`. Pasang tarball hasilnya dari host dengan `npm install <path-ke-tarball>`. Entri runtime dan tipe adalah `dist/index.js` dan `dist/index.d.ts`. Gunakan satu instalasi runtime NestJS 11 agar filter host mengenali `InventoryError` sebagai `HttpException`. Peer dependencies lainnya adalah `pg ^8.23.1`, `reflect-metadata ^0.2.2` dan `rxjs ^7.8.1`. Untuk TypeScript gunakan `@types/pg` 8.23.1 seperti pengujian.
+
+Contoh registrasi pada host checkout yang menggunakan [CheckoutModule.register](../../multi-partner-checkout/src/checkout/checkout.module.ts). Di sini `DatabaseModule` mewakili modul host yang mengekspor token `PG_POOL`. Checkout mengatur adapter Redis dan konfigurasi kuncinya sendiri.
 
 ```ts
-const inventoryProviders = [
-  TicketInventoryRepository,
-  AccommodationInventoryRepository,
-  TransportInventoryRepository,
-  InventoryValidationService,
-  { provide: INVENTORY_VALIDATION, useExisting: InventoryValidationService },
-];
+import { InventoryModule, InventoryValidationService } from 'nusantarago-squad2-inventory';
+import { CheckoutModule, INVENTORY_VALIDATION } from 'nusantarago-multi-partner-checkout';
+
+const checkout = CheckoutModule.register({
+  imports: [DatabaseModule, InventoryModule],
+  inventoryValidation: { provide: INVENTORY_VALIDATION, useExisting: InventoryValidationService },
+});
 ```
 
-- Host menyediakan `'PG_POOL'` dan adapter `INVENTORY_LOCK` di scope yang sama. `INVENTORY_VALIDATION` dan `INVENTORY_LOCK` berasal dari kontrak checkout. Provider pada modul induk saja tidak otomatis terlihat oleh modul anak.
-- Samakan satu instalasi runtime `@nestjs/common` untuk checkout dan inventory agar `InventoryError` dikenali oleh filter Nest. Gunakan `pg` serta `@types/pg` 8.23.1 sesuai lockfile yang diuji. PoolClient wajib mendukung `getTransactionStatus()` dan mengembalikan `'T'`.
-- Biarkan token opsional `VERIFIED_DAILY_TRANSPORT_STOCK` dari `transport-inventory.repository.ts` tidak terdaftar. Default `false` menghasilkan `TRANSPORT_STOCK_UNAVAILABLE`. Hanya konfigurasi server yang boleh mengaktifkannya setelah verifikasi [stok dan satuan layanan](INTEGRATION_NOTES.md#stok-kendaraan). Token berlaku untuk seluruh katalog yang dapat diakses provider tersebut.
+- `InventoryModule` mendaftarkan serta mengekspor `TicketInventoryRepository`, `AccommodationInventoryRepository`, `TransportInventoryRepository` dan `InventoryValidationService`. Alias `useExisting` mengacu ke instance yang sama.
+- Impor biasa menolak transport dengan `TRANSPORT_STOCK_UNAVAILABLE`. Opsi `InventoryModule.register({ verified_daily_transport_stock: false })` memasang token `VERIFIED_DAILY_TRANSPORT_STOCK` di scope modul. Hanya konfigurasi server setelah audit [sumber stok fisik](INTEGRATION_NOTES.md#stok-kendaraan) boleh mengaktifkannya. Flag aktif saja tidak menyediakan kolom stok atau membuktikan unit fisik.
+- Registrasi berhasil diuji terhadap checkout `9f88bbf`. Sebelum memakai alur reserve, sesuaikan [InventoryValidationPort](../../multi-partner-checkout/src/contracts/checkout.types.ts), pemetaan request, validasi hasil dan penulisan detail. Contoh registrasi ini hanya menghubungkan provider.
 
 ## Input final
 
@@ -39,7 +41,7 @@ const items: InventoryItem[] = [
 const result = await inventoryValidationService.validateAndReserve(tx, items);
 ```
 
-- Array wajib berisi item. UUID mengikuti format Sprint 4 dan dinormalisasi ke huruf kecil. Jumlah harus bilangan bulat positif. Total per jenis, UUID dan tanggal harus muat di INT PostgreSQL.
+- Array wajib berisi item. UUID mengikuti format Sprint 4 dan dinormalisasi ke huruf kecil. Jumlah per baris dan hasil gabungan per jenis, UUID dan tanggal wajib bilangan bulat 1–2.147.483.647 sesuai INT PostgreSQL.
 - Gunakan tanggal kalender `YYYY-MM-DD`. Batas hari ini mengikuti Asia/Jakarta. Sabtu dan Minggu memakai tiket `weekend`, hari lainnya `weekday`. Kalender libur khusus belum tersedia.
 - Periode memakai awal inklusif dan akhir eksklusif. Akhir wajib setelah awal. Batas pengaman ekspansi adalah 10.000 hari-item per panggilan sebelum penggabungan. Satu tiket pada satu tanggal dihitung satu hari-item berapa pun jumlahnya.
 - Skema sewa harus cocok dengan `transport_services.rental_scheme` (`with_driver`, `self_drive`, `per_route`). Hanya layanan yang memang disewakan per hari dapat dikirim. Jangan membulatkan sewa per jam atau perjalanan menjadi satu hari.
@@ -102,6 +104,15 @@ Contoh di atas menghasilkan lima baris. Simpan satu detail per kombinasi jenis, 
 
 Panggil sekali untuk seluruh keranjang **sebelum** menulis detail baru. Simpan empat field pertama per baris dalam `booking_items` memakai `tx` yang sama. Tambahkan `booking_id`, `price_per_unit` dan `subtotal` dari sumber harga tepercaya. Jangan mengalikan durasi lagi saat menulis nilai harian. Simpan metadata asal secara terpisah bila perlu karena hasil gabungan tidak dapat memulihkan periode asal secara unik. Pastikan `expires_at` hold `unpaid` masih berlaku setelah menunggu lock dan sebelum commit. Commit tanpa penulisan detail melepas kunci tanpa mengurangi stok.
 
+## Urutan penguncian dan stok
+
+Service memeriksa `tx.getTransactionStatus() === 'T'` sebelum SELECT pertama. Client idle, gagal, atau tanpa metode ini ditolak. Tunggu operasi sebelumnya selesai. Pemanggil tetap wajib menangani error driver asli, termasuk `25P02` bila transaksi sudah gagal sebelum status client diperbarui.
+
+1. Urutkan hasil menurut tiket, kamar, kendaraan, lalu UUID dan tanggal. Kunci baris master tiap jenis dalam urutan UUID dengan `FOR UPDATE`. Setiap UUID hanya dikunci sekali per jenis.
+2. Setelah memperoleh lock untuk jenis itu, jalankan SELECT terpisah atas pasangan UUID dan tanggal. Jumlahkan kuantitas untuk `paid`, `confirmed`, `completed`, dan `unpaid` dengan `expires_at > statement_timestamp()`. Abaikan `cancelled`, `refunded` serta hold yang sudah kedaluwarsa.
+3. Kurangi pemakaian dari kapasitas kotor per hari. Gunakan `destination_tickets.daily_quota` dan `accommodation_rooms.total_stock`. Stok kamar mengikuti tipe kamar pada induk yang valid. Skema dasar belum mencatat penutupan atau pemeliharaan kamar per tanggal. Transport memerlukan sumber unit fisik terverifikasi di luar skema dasar.
+4. Hentikan validasi saat satu tanggal gagal. Semua lock bertahan sampai transaksi pemanggil diselesaikan.
+
 ## Transaksi dan error
 
 Gunakan satu tingkat isolasi yang konsisten untuk semua penulis. Rekomendasi arsitektur adalah `SERIALIZABLE`. Tangani SQLSTATE `40001` dan `40P01` termasuk saat commit. Setelah rollback, ulangi **seluruh transaksi** secara terbatas dengan idempotensi. Hindari efek eksternal sebelum commit. Alternatif `READ COMMITTED` memerlukan semua penulis mengikuti kunci yang sama dan membaca ulang setelah memperoleh kunci. Jangan mencampur keduanya untuk stok yang sama. `REPEATABLE READ` ditolak karena snapshot lama dapat melewatkan booking transaksi sebelumnya.
@@ -117,4 +128,6 @@ Setiap kegagalan wajib diikuti rollback pemanggil. `InventoryError` mewarisi Nes
 | 500 | INVENTORY_TRANSACTION_REQUIRED | Transaksi tidak aktif atau tingkat isolasi tidak didukung |
 | 503 | INVENTORY_DATA_UNAVAILABLE, TRANSPORT_STOCK_UNAVAILABLE | Stok, status layanan atau satuan harian tidak dapat diverifikasi. Stok sah 0 menghasilkan 409 |
 
-Lihat [catatan integrasi](INTEGRATION_NOTES.md) untuk prasyarat data dan [hasil pengujian](INVENTORY_TEST_REPORT.md) untuk batas bukti konkurensi.
+## Verifikasi
+
+Jalankan `npm run typecheck`, `npm run build` dan `npm run test:unit` dari direktori package. Atur `INVENTORY_TEST_DATABASE_URL` hanya ke PostgreSQL disposable sebelum `npm run test:integration` atau `npm test`. Tanpa URL itu, tes PostgreSQL dilewati. Lihat [catatan integrasi](INTEGRATION_NOTES.md) untuk prasyarat data dan [hasil pengujian](INVENTORY_TEST_REPORT.md) untuk batas bukti konkurensi.

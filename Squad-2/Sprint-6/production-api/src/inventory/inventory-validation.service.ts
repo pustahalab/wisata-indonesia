@@ -17,7 +17,7 @@ export class InventoryValidationService {
   /** Caller owns the open transaction and must persist the returned daily lines before commit. */
   async validateAndReserve(tx: PoolClient, items: readonly InventoryItem[]): Promise<InventoryValidationResult> {
     const days = normalizeItems(items);
-    if (tx.getTransactionStatus?.() !== 'T') {
+    if (typeof tx?.getTransactionStatus !== 'function' || tx.getTransactionStatus() !== 'T') {
       throw new InventoryError('INVENTORY_TRANSACTION_REQUIRED', 'PoolClient wajib berada dalam transaksi aktif');
     }
     const { rows } = await tx.query<{ isolation: string }>(
