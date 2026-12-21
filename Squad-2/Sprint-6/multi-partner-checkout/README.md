@@ -1,75 +1,93 @@
 # Sprint 6 Squad 2 — Multi-partner checkout orchestration
 
-NestJS module that reserves one unpaid checkout after every inventory line has been validated using the same PostgreSQL transaction. It does not create a payment request. `total_amount`, item prices, and subtotals remain zero until a trusted pricing contract is available; `payment_ready` is always `false`.
+Checkout accepts the snake_case `InventoryItem` contract used by the sibling `production-api/src/inventory/` implementation. It stores an unpaid booking only after validation returns all normalized daily `InventoryDay` lines. Prices remain provisional zero values and every response has `payment_ready: false`; no payment request is made.
 
-## Orchestration and transaction ownership
+## Request contract
 
-```mermaid
-sequenceDiagram
-  participant API as Authenticated API
-  participant C as CheckoutService
-  participant DB as PostgreSQL
-  participant L as Squad 5 lock API
-  participant V as InventoryValidationPort
-  API->>C: user ID from req.user + checkout request
-  C->>DB: Connect and acquire session advisory lock (user,key)
-  C->>DB: Read existing key and compare request fingerprint
-  opt key is new
-    C->>L: Acquire all locks (no PostgreSQL transaction open)
-    C->>DB: BEGIN
-    C->>V: validateAndReserve(same PoolClient, exact items)
-    C->>DB: Insert booking and every booking_item
-    C->>DB: COMMIT
-  end
-  C->>DB: Release session advisory lock on same connection
-  C-->>API: persisted response, without lock tokens
+`POST /api/v1/checkouts/reserve` requires host authentication to populate `req.user.id`. `user_id` in the request body is rejected. The only root fields are `idempotency_key` and `items`.
+
+```json
+{
+  "idempotency_key": "checkout-unique-001",
+  "items": [
+    { "item_type": "ticket", "ticket_id": "aaaaaaaa-1111-4111-8111-111111111111", "visit_date": "2099-06-01", "quantity": 3 },
+    { "item_type": "accommodation", "room_id": "bbbbbbbb-2222-4222-8222-222222222222", "check_in": "2099-06-01", "check_out": "2099-06-03", "quantity": 2 },
+    { "item_type": "transport", "transport_id": "cccccccc-3333-4333-8333-333333333333", "rental_scheme": "with_driver", "price_unit": "per_day", "start_date": "2099-06-01", "end_date": "2099-06-03", "quantity": 1 }
+  ]
+}
 ```
 
-CheckoutService owns `BEGIN`, `COMMIT`, and `ROLLBACK`. A session advisory lock serializes identical user/key requests before any Redis call, so a concurrent retry reads the first result without acquiring another inventory lock. It is not a transaction-level advisory lock, and no transaction is open during the Squad 5 HTTP request. A SHA-256 fingerprint rejects reuse of a key for different normalized items; the partial unique index is the final database guard.
+Dates use `YYYY-MM-DD`, Jakarta's current date boundary, and half-open periods: check-in/start inclusive and check-out/end exclusive. Quantity is 1–500, item count 1–20, and each range at most 365 days. Ticket, room, and transport IDs must be inventory row UUIDs. Transport accepts only `per_day` and rental schemes `with_driver`, `self_drive`, or `per_route`.
 
-If PostgreSQL fails after Squad 5 grants a lock, CheckoutService tries `release`. A failed release is logged without tokens and queued with encrypted tokens in `checkout_lock_compensations`; `retryPendingCompensations()` can retry with capped exponential delay. Redis and PostgreSQL do not share an atomic transaction. If PostgreSQL cannot record the compensation either, the structured error log is the remaining reconciliation signal and the lock expires by TTL.
+## Result and database writes
 
-## Dependency injection
+`InventoryValidationPort` mirrors the sibling service's return contract exactly:
 
-The existing Sprint 4 `InfrastructureModule` exports the string token `PG_POOL`; this module injects that exact token and does not make a second pool. The production `AppModule` does not yet import CheckoutModule, so integration remains an explicit host change after the validator implementation is available.
+```ts
+{ status: 'validated_and_locked', items: InventoryDay[] }
+```
 
-Register with a concrete inventory validator:
+Checkout independently expands the input to expected daily demand and aggregates overlapping/same-day rows. It rejects wrong status, missing/extra/duplicate/malformed lines, resource/type/date/quantity mismatches, and incorrect transport `rental_scheme`. Every accepted normalized daily row is written to `booking_items` with `item_type`, `item_reference_id`, `visit_date`, `quantity`, provisional zero price fields, and the complete snake_case row in `checkout_details`.
+
+## Orchestration
+
+1. Validate and canonicalize snake_case DTO fields.
+2. Connect to PostgreSQL and acquire a session-level advisory lock for the authenticated user and idempotency key.
+3. Load an existing checkout and compare its SHA-256 request fingerprint. Same key/same semantic items returns the stored checkout; same key/different items returns 409.
+4. Call Squad 5 lock API before `BEGIN`.
+5. Begin one transaction, call the inventory port with that same `PoolClient`, check normalized daily lines, insert booking and all daily booking items, then commit.
+6. On DB failure rollback and compensate via Squad 5 release. Failed release is logged without tokens and queued encrypted for retry.
+7. Release the session advisory lock on the same connection in `finally`.
+
+The session advisory lock serializes concurrent same-key requests without holding a PostgreSQL transaction over an HTTP call. PostgreSQL and Redis are separate systems; compensation and the retry queue do not form a distributed atomic commit. Commit outcomes that remain ambiguous return 503 and retain the hold so a retry with the same key can reconcile it safely.
+
+The stable response fields are `checkout_id`, `booking_code`, `status`, `expires_at`, `reservation_id`, `reservation_status`, normalized daily `items`, `idempotent`, and `payment_ready`. First and repeated responses differ only in `idempotent`. Lock tokens are not returned.
+
+## Inventory lock adapter
+
+The internal checkout and validator contracts are snake_case. `InventoryLockAdapter` deliberately translates to Squad 5's existing camelCase API: `userId`, `itemType`, `itemId`, `date`, `quantity`, `reservationId`, and `lockTokens`. It uses the current `/api/v1/inventory/lock`, `/confirm`, and `/release` routes and response envelope.
+
+Accommodation maps to one Squad 5 date lock per night; per-day transport maps to one per rental date; per-trip is not accepted by checkout's current inventory contract. Squad 5 does not represent hours, so no per-hour conversion is made. Its current registry is in-memory and inventory may use mocks/memory fallback; adapter tests use fake HTTP responses and do not establish production Redis readiness.
+
+## Lifecycle
+
+Encrypted Squad 5 tokens and reservation IDs persist with the booking. `confirmInventoryReservation(checkout_id)` only confirms when the booking is `paid`; `releaseInventoryReservation(checkout_id)` is limited to `unpaid`, `cancelled`, or an unpaid booking whose hold expired. These are service operations for a future trusted payment lifecycle, not new HTTP endpoints. `retryPendingCompensations()` is the host worker hook.
+
+Squad 5's confirm/release service looks up its reservation in a process-local map. After a Squad 5 process restart, a persisted checkout token may no longer be actionable even if Redis keys remain. This is a known lifecycle integration blocker until Squad 5 persists reservation metadata.
+
+## Provider setup
+
+`PG_POOL` is the same string token exported by the existing Squad 2 InfrastructureModule. `CheckoutModule.register()` requires a real provider bound to `INVENTORY_VALIDATION`; it does not create a fake validator. There is no `InventoryModule` in the sibling Sprint 6 production-api folder yet, so no real provider can currently be imported there. Once supplied, register its module/provider:
 
 ```ts
 CheckoutModule.register({
   imports: [InventoryModule],
   inventoryValidation: { provide: INVENTORY_VALIDATION, useExisting: InventoryValidationService },
-  // Optional replacement for the included HTTP adapter:
-  // inventoryLock: { provide: INVENTORY_LOCK, useExisting: InventoryLockAdapter },
-})
+});
 ```
 
-The default lock provider is `InventoryLockAdapter`, configured with `INVENTORY_LOCK_API_URL` (for example `http://localhost:3003`). `CHECKOUT_LOCK_TOKEN_KEY` is required and must be a base64 encoded 32-byte AES key. Tokens are encrypted with AES-256-GCM before database storage and never returned to Flutter or written to logs. Missing configuration fails closed.
+The host must also have its `PG_POOL` provider and authentication middleware. The dynamic module provides `LockTokenCrypto` and the default HTTP `INVENTORY_LOCK` adapter; a host may override the latter with a provider bound to `INVENTORY_LOCK`. Configure `INVENTORY_LOCK_API_URL` and `CHECKOUT_LOCK_TOKEN_KEY` (base64 for exactly 32 bytes). The existing AppModule is deliberately not changed before the actual inventory module is available.
 
-## Validator contract
+Integration steps once the missing sibling module is supplied:
 
-`InventoryValidationPort.validateAndReserve(tx, items)` receives CheckoutService's `PoolClient`. It must use that client for all inventory reads/updates, must not connect or issue transaction control statements, and must throw on any unavailable line. A success response must contain the exact validated cart items (order may differ); CheckoutService checks item type, ID, date/range, quantity, duration, and unit before writing anything. See [INVENTORY_VALIDATION_CONTRACT.md](./INVENTORY_VALIDATION_CONTRACT.md).
+1. Add an `InventoryModule` that provides and exports `TicketInventoryRepository`, `AccommodationInventoryRepository`, `TransportInventoryRepository`, and `InventoryValidationService`. Bind `VERIFIED_DAILY_TRANSPORT_STOCK` only after the unit source is verified.
+2. In the actual Nest host, keep the existing `PG_POOL` provider and import `CheckoutModule.register({ imports: [InventoryModule], inventoryValidation: { provide: INVENTORY_VALIDATION, useExisting: InventoryValidationService } })`.
+3. Ensure the host authentication layer populates `req.user.id`; configure `INVENTORY_LOCK_API_URL` and `CHECKOUT_LOCK_TOKEN_KEY`.
+4. Select and migrate a disposable PostgreSQL schema, then add a combined integration harness that instantiates the real validator; the current PostgreSQL test uses a contract-shaped fake because the sibling module is not present. Do not enable transport until daily fleet stock is verified.
 
-## API and response
+## Schema and remaining integration blockers
 
-`POST /api/v1/checkouts/reserve` requires host authentication middleware to set `req.user.id`. Client-supplied `user_id` is rejected. See [openapi.yaml](./openapi.yaml) for the request schema. Success response fields are stable for first and repeated calls: `checkout_id`, `booking_code`, `status`, `expires_at`, `reservation_id`, `reservation_status`, `items`, `idempotent`, and `payment_ready`. The retry changes only `idempotent` to `true`. Lock tokens are private.
+The checkout migration is a draft for PostgreSQL's blueprint/Squad 3 booking schema and has not been applied. It adds idempotency fingerprint, reservation lifecycle/encrypted tokens, `checkout_details`, and compensation retry storage. The `.down.sql` removes those fields and queued compensation data; export lifecycle data before rollback.
 
-Bad DTOs return 400; missing authentication returns 401; inventory/lock conflicts return 409; dependency and database failures return 503. SQL details and Squad 5 response messages are not passed to clients.
+The inventory implementation's assumptions do not match all repository schemas:
 
-## Reservation lifecycle
-
-The encrypted Squad 5 tokens and reservation ID are persisted with the booking. Internal service operations `confirmInventoryReservation(checkoutId)` and `releaseInventoryReservation(checkoutId)` serialize by checkout advisory lock, check expiry, call Squad 5 without an open DB transaction, then update the inventory reservation state. They are intended for a later trusted payment lifecycle; no payment or lifecycle HTTP endpoint is added here. `retryPendingCompensations()` is the retry hook for a host worker.
-
-Squad 5's implementation stores reservation records in process memory. Its Redis keys may outlive a process restart, but `confirm`/`release` look up the reservation in that memory map; after restart the durable booking token record may no longer be actionable through its API. The current API also mutates mock inventory and can fall back to in-memory locks. Durable lifecycle and production readiness therefore remain blocked until Squad 5 supplies a persistent reservation registry and production-backed locking. The adapter is contract-tested against the repository's route/payload code, not against a running production Redis service.
-
-The adapter maps tickets to their visit date, accommodation to one lock line per night from check-in inclusive to check-out exclusive, and daily transport to one line per rental day. A per-trip transport locks its start date once. Hourly transport is rejected because the Squad 5 API has no time/range field; no hour-level behavior is guessed. The room and transport IDs must already be inventory IDs (`room_id`, `transport_id` in the Squad 4 SQL), and ticket IDs must be `destination_tickets` IDs. Mobile currently has no checkout endpoint and may send parent destination/accommodation IDs; that mapping is a Squad 1/4 integration dependency.
-
-## Schema migration
-
-`migrations/001_checkout_idempotency_and_details.sql` is a draft for the PostgreSQL schema documented by the production API (`bookings`, `booking_items`). It uses additive `IF NOT EXISTS` changes for request fingerprint, idempotency, reservation lifecycle/encrypted tokens, exact item JSON details, and a compensation retry table. It has not been applied. Review it against the actual shared database before applying. The `.down.sql` removes these columns and compensation records, so retain/export lifecycle data before rollback. No shared or production database was changed.
-
-No official pricing source exists in the inspected production API/schema, and the older Squad 4 and blueprint room/transport schema shapes differ. This module stores the exact request details and provisional zero price only; it must not be wired to payment until schema and trusted pricing decisions are made.
+- Validator queries `accommodation_rooms.id` and `total_stock`; Squad 4's SQL has `room_id`, `total_rooms`, and `available_rooms`, with no dated stock calendar.
+- Validator queries `transport_services.id`, `rental_scheme`, `available_units`, and `is_active`. Squad 4's SQL instead has `transport_id`, `without_driver`, `capacity`, and `price_unit`; capacity is passengers, not fleet units. Squad 3 adds `available_units`/`is_active`, but its default unit count still needs stock-owner verification.
+- Squad 4's `without_driver` does not match validator's `self_drive`.
+- No deployed schema was verified. A single database/catalog choice and a trusted source for room/transport daily stock must be agreed before enabling the validator.
+- Flutter cart does not yet send the required inventory row IDs and its booking method is still a mock. Resolve IDs before this endpoint is called; checkout does not guess a parent-to-inventory mapping.
+- No trusted pricing contract is available. Zero-valued provisional rows must never be sent to payment.
 
 ## Tests
 
-From this directory run `npm install`, `npm run typecheck`, `npm run build`, and `npm test`. Unit tests use fake PostgreSQL and lock/validator providers. The PostgreSQL integration test requires `DATABASE_URL`, `CHECKOUT_TEST_USER_ID`, and `CHECKOUT_LOCK_TOKEN_KEY`, plus the reviewed migration applied to a disposable test database. It is skipped without all three variables. Adapter tests use a fake `fetch`; they do not prove Squad 5 production availability. No lint script is configured.
+Run `npm run typecheck`, `npm run build`, and `npm test` from this folder. Unit tests fake PostgreSQL and the validator; adapter tests fake HTTP. The PostgreSQL integration test needs `DATABASE_URL`, `CHECKOUT_TEST_USER_ID`, and `CHECKOUT_LOCK_TOKEN_KEY`, plus the draft migration applied to a disposable database. It does not yet load the sibling validator. No integration test is claimed unless that test runs. No lint script is configured.

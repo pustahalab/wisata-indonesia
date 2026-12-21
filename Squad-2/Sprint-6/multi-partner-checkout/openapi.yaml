@@ -1,11 +1,12 @@
 openapi: 3.0.3
 info:
   title: NusantaraGo Multi-partner Checkout
-  version: 0.2.0
+  version: 0.3.0
 paths:
   /api/v1/checkouts/reserve:
     post:
       summary: Validate and reserve a multi-partner checkout
+      description: The internal checkout contract is snake_case. The server translates it to Squad 5's existing camelCase lock API.
       security:
         - bearerAuth: []
       requestBody:
@@ -26,34 +27,35 @@ paths:
                     oneOf:
                       - type: object
                         additionalProperties: false
-                        required: [type, itemId, quantity, visitDate]
+                        required: [item_type, ticket_id, visit_date, quantity]
                         properties:
-                          type: { type: string, enum: [ticket] }
-                          itemId: { type: string, format: uuid }
+                          item_type: { type: string, enum: [ticket] }
+                          ticket_id: { type: string, format: uuid }
+                          visit_date: { type: string, format: date }
                           quantity: { type: integer, minimum: 1, maximum: 500 }
-                          visitDate: { type: string, format: date }
                       - type: object
                         additionalProperties: false
-                        required: [type, itemId, quantity, checkInDate, checkOutDate]
+                        required: [item_type, room_id, check_in, check_out, quantity]
                         properties:
-                          type: { type: string, enum: [accommodation] }
-                          itemId: { type: string, format: uuid }
+                          item_type: { type: string, enum: [accommodation] }
+                          room_id: { type: string, format: uuid }
+                          check_in: { type: string, format: date, description: Inclusive first night }
+                          check_out: { type: string, format: date, description: Exclusive final date }
                           quantity: { type: integer, minimum: 1, maximum: 500 }
-                          checkInDate: { type: string, format: date }
-                          checkOutDate: { type: string, format: date }
                       - type: object
                         additionalProperties: false
-                        required: [type, itemId, quantity, startDate, duration, priceUnit]
+                        required: [item_type, transport_id, rental_scheme, price_unit, start_date, end_date, quantity]
                         properties:
-                          type: { type: string, enum: [transport] }
-                          itemId: { type: string, format: uuid }
+                          item_type: { type: string, enum: [transport] }
+                          transport_id: { type: string, format: uuid }
+                          rental_scheme: { type: string, enum: [with_driver, self_drive, per_route] }
+                          price_unit: { type: string, enum: [per_day] }
+                          start_date: { type: string, format: date, description: Inclusive first rental day }
+                          end_date: { type: string, format: date, description: Exclusive final date }
                           quantity: { type: integer, minimum: 1, maximum: 500 }
-                          startDate: { type: string, format: date }
-                          duration: { type: integer, minimum: 1, maximum: 365 }
-                          priceUnit: { type: string, enum: [per_hour, per_day, per_trip], description: 'per_hour is currently rejected by the date-only Squad 5 lock API.' }
       responses:
         '201':
-          description: Checkout reserved and awaiting pricing/payment integration
+          description: Checkout reserved; normalized daily inventory lines are returned
           content:
             application/json:
               schema:
@@ -66,12 +68,24 @@ paths:
                   expires_at: { type: string, format: date-time }
                   reservation_id: { type: string }
                   reservation_status: { type: string, enum: [locked, confirmed, released, expired] }
-                  items: { type: array, items: { type: object } }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [item_type, item_reference_id, visit_date, quantity]
+                      properties:
+                        item_type: { type: string, enum: [ticket, accommodation, transport] }
+                        item_reference_id: { type: string, format: uuid }
+                        visit_date: { type: string, format: date }
+                        quantity: { type: integer, minimum: 1 }
+                        rental_scheme: { type: string, enum: [with_driver, self_drive, per_route] }
                   idempotent: { type: boolean }
                   payment_ready: { type: boolean, enum: [false] }
-        '400': { description: Invalid request or unsupported inventory date semantics }
+        '400': { description: Invalid request or unsupported inventory unit }
         '401': { description: Authentication required }
-        '409': { description: Inventory unavailable, idempotency conflict, or expired reservation }
+        '404': { description: Inventory ID was not found }
+        '409': { description: Inventory unavailable, key reused with different items, or reservation lifecycle conflict }
         '503': { description: Database or inventory dependency unavailable }
 components:
   securitySchemes:

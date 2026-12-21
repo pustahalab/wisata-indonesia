@@ -8,33 +8,33 @@ export class InventoryLockAdapter implements InventoryLockPort {
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  async acquire(userId: string, items: CheckoutItem[]): Promise<InventoryLockResult> {
+  async acquire(user_id: string, items: readonly CheckoutItem[]): Promise<InventoryLockResult> {
     if (!this.baseUrl) throw new ServiceUnavailableException('Inventory lock URL belum dikonfigurasi');
     const lockItems = items.flatMap(toSquad5Items);
-    const result = await this.call('lock', { userId, items: lockItems });
+    const result = await this.call('lock', { userId: user_id, items: lockItems });
     const data = result.data as Record<string, unknown> | undefined;
     if (typeof data?.reservationId !== 'string' || typeof data.expiresAt !== 'string' || !Array.isArray(data.locks)) {
       throw new ServiceUnavailableException('Respons inventory lock tidak sesuai kontrak Squad 5');
     }
-    const lockTokens = data.locks.flatMap((raw) => {
+    const lock_tokens = data.locks.flatMap((raw) => {
       if (!raw || typeof raw !== 'object') return [];
       const entry = raw as Record<string, unknown>;
-      return typeof entry.key === 'string' && typeof entry.lockToken === 'string' ? [{ key: entry.key, lockToken: entry.lockToken }] : [];
+      return typeof entry.key === 'string' && typeof entry.lockToken === 'string' ? [{ key: entry.key, lock_token: entry.lockToken }] : [];
     });
-    if (!lockTokens.length || lockTokens.length !== data.locks.length) throw new ServiceUnavailableException('Respons inventory lock kehilangan token');
-    return { reservationId: data.reservationId, expiresAt: data.expiresAt, lockTokens };
+    if (!lock_tokens.length || lock_tokens.length !== data.locks.length) throw new ServiceUnavailableException('Respons inventory lock kehilangan token');
+    return { reservation_id: data.reservationId, expires_at: data.expiresAt, lock_tokens };
   }
 
-  async release(reservationId: string, lockTokens: InventoryLockResult['lockTokens']) {
-    await this.lifecycle('release', reservationId, lockTokens, 'ALREADY_RELEASED');
+  async release(reservation_id: string, lock_tokens: InventoryLockResult['lock_tokens']) {
+    await this.lifecycle('release', reservation_id, lock_tokens, 'ALREADY_RELEASED');
   }
 
-  async confirm(reservationId: string, lockTokens: InventoryLockResult['lockTokens']) {
-    await this.lifecycle('confirm', reservationId, lockTokens, 'ALREADY_CONFIRMED');
+  async confirm(reservation_id: string, lock_tokens: InventoryLockResult['lock_tokens']) {
+    await this.lifecycle('confirm', reservation_id, lock_tokens, 'ALREADY_CONFIRMED');
   }
 
-  private async lifecycle(path: 'confirm' | 'release', reservationId: string, lockTokens: InventoryLockResult['lockTokens'], alreadyDone: string) {
-    const result = await this.call(path, { reservationId, lockTokens }, [alreadyDone]);
+  private async lifecycle(path: 'confirm' | 'release', reservation_id: string, lock_tokens: InventoryLockResult['lock_tokens'], alreadyDone: string) {
+    const result = await this.call(path, { reservationId: reservation_id, lockTokens: lock_tokens.map(({ key, lock_token }) => ({ key, lockToken: lock_token })) }, [alreadyDone]);
     return result;
   }
 
@@ -59,19 +59,18 @@ export class InventoryLockAdapter implements InventoryLockPort {
 }
 
 function toSquad5Items(item: CheckoutItem) {
-  if (item.type === 'ticket') return [{ itemType: 'ticket', itemId: item.itemId, date: item.visitDate, quantity: item.quantity }];
-  if (item.type === 'accommodation') {
-    return eachNight(item.checkInDate, item.checkOutDate).map((date) => ({ itemType: 'accommodation', itemId: item.itemId, date, quantity: item.quantity }));
+  if (item.item_type === 'ticket') return [{ itemType: 'ticket', itemId: item.ticket_id, date: item.visit_date, quantity: item.quantity }];
+  if (item.item_type === 'accommodation') {
+    return eachDay(item.check_in, item.check_out).map((date) => ({ itemType: 'accommodation', itemId: item.room_id, date, quantity: item.quantity }));
   }
-  if (item.priceUnit === 'per_hour') throw new BadRequestException('Squad 5 mengunci berdasarkan tanggal dan belum dapat merepresentasikan sewa per jam');
-  const duration = item.priceUnit === 'per_day' ? item.duration : 1;
-  return Array.from({ length: duration }, (_, offset) => ({ itemType: 'transport', itemId: item.itemId, date: addDays(item.startDate, offset), quantity: item.quantity }));
+  if (item.price_unit !== 'per_day') throw new BadRequestException('Squad 5 belum mendukung satuan transport selain per_day');
+  return eachDay(item.start_date, item.end_date).map((date) => ({ itemType: 'transport', itemId: item.transport_id, date, quantity: item.quantity }));
 }
 
-function eachNight(checkIn: string, checkOut: string) {
-  const nights = Math.round((Date.parse(`${checkOut}T00:00:00Z`) - Date.parse(`${checkIn}T00:00:00Z`)) / 86_400_000);
-  if (nights > 365) throw new BadRequestException('Maksimal masa inap adalah 365 malam');
-  return Array.from({ length: nights }, (_, offset) => addDays(checkIn, offset));
+function eachDay(start: string, end: string) {
+  const days = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
+  if (days < 1 || days > 365) throw new BadRequestException('Rentang inventory harus 1–365 hari');
+  return Array.from({ length: days }, (_, offset) => addDays(start, offset));
 }
 
 function addDays(date: string, days: number) {

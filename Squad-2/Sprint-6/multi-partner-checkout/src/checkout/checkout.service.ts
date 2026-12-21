@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, HttpException, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { INVENTORY_LOCK, INVENTORY_VALIDATION, PG_POOL, type CheckoutItem, type InventoryLockPort, type InventoryLockResult, type InventoryValidationPort } from '../contracts/checkout.types';
+import { INVENTORY_LOCK, INVENTORY_VALIDATION, PG_POOL, type CheckoutItem, type InventoryDay, type InventoryLockPort, type InventoryLockResult, type InventoryValidationPort, type InventoryValidationResult } from '../contracts/checkout.types';
 import { validateCheckout } from './checkout.dto';
 import { LockTokenCrypto } from './lock-token-crypto';
 
@@ -48,15 +48,15 @@ export class CheckoutService {
 
       // The session advisory lock serializes matching keys without holding a DB transaction over this HTTP call.
       lock = await this.locks.acquire(userId, request.items);
-      if (!Number.isFinite(Date.parse(lock.expiresAt)) || Date.parse(lock.expiresAt) <= Date.now()) {
+      if (!Number.isFinite(Date.parse(lock.expires_at)) || Date.parse(lock.expires_at) <= Date.now()) {
         throw new ConflictException('Inventory lock kedaluwarsa sebelum checkout tersimpan');
       }
-      const encryptedTokens = this.tokenCrypto.encrypt(lock.lockTokens);
+      const encryptedTokens = this.tokenCrypto.encrypt(lock.lock_tokens);
 
       await client.query('BEGIN');
       transactionStarted = true;
       const validated = await this.inventory.validateAndReserve(client, request.items);
-      if (!validInventoryResult(request.items, validated?.items, validated?.success)) {
+      if (!validInventoryResult(request.items, validated)) {
         throw new ServiceUnavailableException('Inventory validation mengembalikan hasil yang tidak konsisten');
       }
       const inserted = await client.query<{ checkout_id: string }>(
@@ -66,8 +66,8 @@ export class CheckoutService {
            inventory_expires_at, inventory_lock_tokens_encrypted
          ) VALUES ($1, $2, 0, 'unpaid', $3, $4, $5, $6, 'locked', $3, $7)
          RETURNING id::text AS checkout_id`,
-        [`NG-${randomUUID().replaceAll('-', '').slice(0, 24).toUpperCase()}`, userId, lock.expiresAt,
-          request.idempotency_key, fingerprint, lock.reservationId, encryptedTokens],
+        [`NG-${randomUUID().replaceAll('-', '').slice(0, 24).toUpperCase()}`, userId, lock.expires_at,
+          request.idempotency_key, fingerprint, lock.reservation_id, encryptedTokens],
       );
       insertedCheckoutId = inserted.rows[0]?.checkout_id;
       if (!insertedCheckoutId) throw new ServiceUnavailableException('Database tidak mengembalikan checkout yang dibuat');
@@ -75,7 +75,7 @@ export class CheckoutService {
         await client.query(
           `INSERT INTO booking_items (booking_id, item_type, item_reference_id, visit_date, quantity, price_per_unit, subtotal, checkout_details)
            VALUES ($1, $2, $3, $4::date, $5, 0, 0, $6::jsonb)`,
-          [insertedCheckoutId, item.type, item.itemId, primaryDate(item), item.quantity, JSON.stringify(item)],
+          [insertedCheckoutId, item.item_type, item.item_reference_id, item.visit_date, item.quantity, JSON.stringify(item)],
         );
       }
       commitAttempted = true;
@@ -87,7 +87,7 @@ export class CheckoutService {
     } catch (error) {
       if (client && transactionStarted) {
         await client.query('ROLLBACK').then(() => { transactionStarted = false; }).catch((rollbackError) => {
-          this.log('checkout_rollback_failed', rollbackError, { checkoutId: insertedCheckoutId });
+          this.log('checkout_rollback_failed', rollbackError, { checkout_id: insertedCheckoutId });
           destroyClient = true;
         });
       }
@@ -100,7 +100,7 @@ export class CheckoutService {
             return await this.response(client, committed, false);
           }
         } catch (lookupError) {
-          this.log('checkout_commit_outcome_unknown', lookupError, { checkoutId: insertedCheckoutId });
+          this.log('checkout_commit_outcome_unknown', lookupError, { checkout_id: insertedCheckoutId });
           throw new ServiceUnavailableException('Checkout outcome is being reconciled; retry with the same idempotency key');
         }
       }
@@ -112,12 +112,12 @@ export class CheckoutService {
       if (error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 400) {
         throw new BadRequestException('Inventory menolak request checkout');
       }
-      this.log('checkout_database_failed', error, { checkoutId: insertedCheckoutId });
+      this.log('checkout_database_failed', error, { checkout_id: insertedCheckoutId });
       throw new ServiceUnavailableException('Checkout sementara tidak tersedia');
     } finally {
       if (client && advisoryHeld) {
         try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [idempotencyIdentity]); }
-        catch (error) { this.log('checkout_advisory_unlock_failed', error, { userId }); client.release(true); client = undefined; }
+        catch (error) { this.log('checkout_advisory_unlock_failed', error, { user_id: userId }); client.release(true); client = undefined; }
       }
       client?.release(destroyClient);
     }
@@ -144,11 +144,11 @@ export class CheckoutService {
     );
     for (const row of due.rows) {
       try {
-        const tokens = this.tokenCrypto.decrypt<InventoryLockResult['lockTokens']>(row.lock_tokens_encrypted);
+        const tokens = this.tokenCrypto.decrypt<InventoryLockResult['lock_tokens']>(row.lock_tokens_encrypted);
         await this.locks.release(row.reservation_id, tokens);
         await this.db.query('DELETE FROM checkout_lock_compensations WHERE id = $1', [row.id]);
       } catch (error) {
-        this.log('checkout_compensation_retry_failed', error, { compensationId: row.id, reservationId: row.reservation_id });
+        this.log('checkout_compensation_retry_failed', error, { compensation_id: String(row.id), reservation_id: row.reservation_id });
         await this.db.query(
           `UPDATE checkout_lock_compensations SET attempts = attempts + 1,
              next_attempt_at = now() + LEAST(interval '1 hour', interval '5 seconds' * power(2, LEAST(attempts, 10))),
@@ -172,13 +172,26 @@ export class CheckoutService {
       const row = await findById(client, checkoutId);
       if (!row) throw new ConflictException('Checkout tidak ditemukan');
       const terminal = operation === 'confirm' ? 'confirmed' : 'released';
+      if (operation === 'release' && row.inventory_reservation_status === 'expired') return await this.response(client, row, true);
       if (row.inventory_reservation_status === terminal) return await this.response(client, row, true);
+      if (operation === 'confirm' && row.status !== 'paid') {
+        throw new ConflictException('Inventory hanya dapat dikonfirmasi setelah booking berstatus paid');
+      }
+      const isExpired = row.status === 'unpaid' && Date.parse(String(row.expires_at)) <= Date.now();
+      if (operation === 'release' && !isExpired && !['unpaid', 'cancelled'].includes(row.status)) {
+        throw new ConflictException('Inventory hanya dapat dilepas untuk booking unpaid atau cancelled');
+      }
       if (row.inventory_reservation_status !== 'locked' || !row.lock_tokens_encrypted) throw new ConflictException('Reservation tidak lagi aktif');
-      if (Date.parse(String(row.expires_at)) <= Date.now()) {
+      if (isExpired) {
         await client.query(`UPDATE bookings SET inventory_reservation_status = 'expired', inventory_lock_tokens_encrypted = NULL WHERE id = $1`, [checkoutId]);
+        if (operation === 'release') {
+          row.inventory_reservation_status = 'expired';
+          row.lock_tokens_encrypted = null;
+          return await this.response(client, row, false);
+        }
         throw new ConflictException('Inventory reservation telah kedaluwarsa');
       }
-      const tokens = this.tokenCrypto.decrypt<InventoryLockResult['lockTokens']>(row.lock_tokens_encrypted);
+      const tokens = this.tokenCrypto.decrypt<InventoryLockResult['lock_tokens']>(row.lock_tokens_encrypted);
       await this.locks[operation](row.reservation_id, tokens);
       await client.query(`UPDATE bookings SET inventory_reservation_status = $2, inventory_lock_tokens_encrypted = NULL WHERE id = $1`, [checkoutId, terminal]);
       const updated = await findById(client, checkoutId);
@@ -186,19 +199,19 @@ export class CheckoutService {
       return await this.response(client, updated, false);
     } catch (error) {
       if (error instanceof HttpException) throw error;
-      this.log(`checkout_inventory_${operation}_failed`, error, { checkoutId });
+      this.log(`checkout_inventory_${operation}_failed`, error, { checkout_id: checkoutId });
       throw new ServiceUnavailableException('Inventory reservation lifecycle sementara tidak tersedia');
     } finally {
       if (client && held) {
         try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [identity]); }
-        catch (error) { this.log('checkout_lifecycle_unlock_failed', error, { checkoutId }); destroyClient = true; }
+        catch (error) { this.log('checkout_lifecycle_unlock_failed', error, { checkout_id: checkoutId }); destroyClient = true; }
       }
       client?.release(destroyClient);
     }
   }
 
   private async response(client: PoolClient, row: CheckoutRow, idempotent: boolean) {
-    const lines = await client.query<{ checkout_details: CheckoutItem }>(
+    const lines = await client.query<{ checkout_details: InventoryDay }>(
       'SELECT checkout_details FROM booking_items WHERE booking_id = $1 ORDER BY id', [row.checkout_id],
     );
     return {
@@ -220,17 +233,17 @@ export class CheckoutService {
 
   private async compensate(lock: InventoryLockResult, idempotencyKey: string, cause: unknown) {
     try {
-      await this.locks.release(lock.reservationId, lock.lockTokens);
+      await this.locks.release(lock.reservation_id, lock.lock_tokens);
     } catch (releaseError) {
-      this.log('checkout_lock_compensation_failed', releaseError, { reservationId: lock.reservationId, idempotencyKey, causeCode: errorCode(cause) });
+      this.log('checkout_lock_compensation_failed', releaseError, { reservation_id: lock.reservation_id, idempotency_key: idempotencyKey, cause_code: errorCode(cause) });
       try {
         await this.db.query(
           `INSERT INTO checkout_lock_compensations (reservation_id, idempotency_key, lock_tokens_encrypted, last_error_code)
            VALUES ($1, $2, $3, $4) ON CONFLICT (reservation_id) DO NOTHING`,
-          [lock.reservationId, idempotencyKey, this.tokenCrypto.encrypt(lock.lockTokens), errorCode(releaseError)],
+          [lock.reservation_id, idempotencyKey, this.tokenCrypto.encrypt(lock.lock_tokens), errorCode(releaseError)],
         );
       } catch (queueError) {
-        this.log('checkout_compensation_persist_failed', queueError, { reservationId: lock.reservationId, idempotencyKey });
+        this.log('checkout_compensation_persist_failed', queueError, { reservation_id: lock.reservation_id, idempotency_key: idempotencyKey });
       }
     }
   }
@@ -244,23 +257,83 @@ function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
-function primaryDate(item: CheckoutItem) {
-  return item.type === 'ticket' ? item.visitDate : item.type === 'accommodation' ? item.checkInDate : item.startDate;
+function validInventoryResult(request: readonly CheckoutItem[], result: InventoryValidationResult | undefined): result is InventoryValidationResult {
+  if (result?.status !== 'validated_and_locked' || !Array.isArray(result.items)) return false;
+  const expected = expectedInventoryDays(request);
+  if (!expected) return false;
+  const actual = new Map<string, InventoryDay>();
+  for (const raw of result.items as InventoryDay[]) {
+    if (!raw || typeof raw !== 'object' || !['ticket', 'accommodation', 'transport'].includes(raw.item_type) ||
+        !isUuid(raw.item_reference_id) || !isDate(raw.visit_date) || !Number.isSafeInteger(raw.quantity) || raw.quantity < 1) return false;
+    const hasScheme = Object.hasOwn(raw, 'rental_scheme');
+    const keys = Object.keys(raw).sort().join(',');
+    const expectedKeys = (raw.item_type === 'transport'
+      ? ['item_type', 'item_reference_id', 'visit_date', 'quantity', 'rental_scheme']
+      : ['item_type', 'item_reference_id', 'visit_date', 'quantity']).sort().join(',');
+    if (keys !== expectedKeys) return false;
+    if ((raw.item_type === 'transport' && (!hasScheme || !['with_driver', 'self_drive', 'per_route'].includes(String(raw.rental_scheme)))) ||
+        (raw.item_type !== 'transport' && hasScheme)) return false;
+    const key = inventoryDayKey(raw);
+    if (actual.has(key)) return false;
+    actual.set(key, raw);
+  }
+  if (actual.size !== expected.size) return false;
+  for (const [key, expectedLine] of expected) {
+    const actualLine = actual.get(key);
+    if (!actualLine || actualLine.quantity !== expectedLine.quantity || actualLine.rental_scheme !== expectedLine.rental_scheme) return false;
+  }
+  return true;
 }
 
-function validInventoryResult(request: CheckoutItem[], result: CheckoutItem[] | undefined, success: unknown): result is CheckoutItem[] {
-  if (success !== true || !Array.isArray(result) || request.length !== result.length) return false;
-  const expected = request.map(canonicalItem).sort();
-  const actual = result.map(canonicalItem).sort();
-  return expected.every((item, index) => item === actual[index]);
+function expectedInventoryDays(items: readonly CheckoutItem[]) {
+  const expected = new Map<string, InventoryDay>();
+  for (const item of items) {
+    let item_type: InventoryDay['item_type']; let id: string; let start: string; let end: string; let rental_scheme: InventoryDay['rental_scheme'];
+    if (item.item_type === 'ticket') {
+      const line: InventoryDay = { item_type: 'ticket', item_reference_id: item.ticket_id.toLowerCase(), visit_date: item.visit_date, quantity: item.quantity };
+      const key = inventoryDayKey(line); const current = expected.get(key);
+      line.quantity += current?.quantity ?? 0;
+      if (!Number.isSafeInteger(line.quantity) || line.quantity > 2_147_483_647) return undefined;
+      expected.set(key, line);
+      continue;
+    } else if (item.item_type === 'accommodation') {
+      item_type = 'accommodation'; id = item.room_id; start = item.check_in; end = item.check_out;
+    } else {
+      item_type = 'transport'; id = item.transport_id; start = item.start_date; end = item.end_date; rental_scheme = item.rental_scheme;
+    }
+    if (!isUuid(id) || !isDate(start) || !isDate(end) || end <= start) return undefined;
+    for (let date = start; date < end; date = addDays(date, 1)) {
+      const line: InventoryDay = { item_type, item_reference_id: id.toLowerCase(), visit_date: date, quantity: item.quantity,
+        ...(rental_scheme ? { rental_scheme } : {}) };
+      const key = inventoryDayKey(line); const current = expected.get(key);
+      if (current && current.rental_scheme !== line.rental_scheme) return undefined;
+      line.quantity += current?.quantity ?? 0;
+      if (!Number.isSafeInteger(line.quantity) || line.quantity > 2_147_483_647) return undefined;
+      expected.set(key, line);
+    }
+  }
+  return expected;
+}
+
+function inventoryDayKey(item: InventoryDay) {
+  return `${item.item_type}:${item.item_reference_id.toLowerCase()}:${item.visit_date}`;
+}
+
+function isDate(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+function addDays(date: string, days: number) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 function canonicalItem(item: CheckoutItem) {
-  return item.type === 'ticket'
-    ? JSON.stringify(['ticket', item.itemId, item.quantity, item.visitDate])
-    : item.type === 'accommodation'
-      ? JSON.stringify(['accommodation', item.itemId, item.quantity, item.checkInDate, item.checkOutDate])
-      : JSON.stringify(['transport', item.itemId, item.quantity, item.startDate, item.duration, item.priceUnit]);
+  return JSON.stringify(item.item_type === 'ticket'
+    ? ['ticket', item.ticket_id, item.quantity, item.visit_date]
+    : item.item_type === 'accommodation'
+      ? ['accommodation', item.room_id, item.quantity, item.check_in, item.check_out]
+      : ['transport', item.transport_id, item.rental_scheme, item.price_unit, item.start_date, item.end_date, item.quantity]);
 }
 
 function errorCode(error: unknown) {

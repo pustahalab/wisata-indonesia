@@ -1,25 +1,40 @@
 import type { PoolClient } from 'pg';
 
+export type RentalScheme = 'with_driver' | 'self_drive' | 'per_route';
+
+// Mirrors production-api/src/inventory/inventory.types.ts; kept local so this package builds independently.
 export type CheckoutItem =
-  | { type: 'ticket'; itemId: string; quantity: number; visitDate: string }
-  | { type: 'accommodation'; itemId: string; quantity: number; checkInDate: string; checkOutDate: string }
-  | { type: 'transport'; itemId: string; quantity: number; startDate: string; duration: number; priceUnit: 'per_hour' | 'per_day' | 'per_trip' };
+  | { item_type: 'ticket'; ticket_id: string; visit_date: string; quantity: number }
+  | { item_type: 'accommodation'; room_id: string; check_in: string; check_out: string; quantity: number }
+  | { item_type: 'transport'; transport_id: string; rental_scheme: RentalScheme; price_unit: 'per_day'; start_date: string; end_date: string; quantity: number };
+
+export interface InventoryDay {
+  item_type: CheckoutItem['item_type'];
+  item_reference_id: string;
+  visit_date: string;
+  quantity: number;
+  rental_scheme?: RentalScheme;
+}
+
+export interface InventoryValidationResult {
+  status: 'validated_and_locked';
+  items: InventoryDay[];
+}
 
 export interface InventoryValidationPort {
-  /** Return the exact validated cart (order may differ); throw if any line is unavailable. */
-  validateAndReserve(tx: PoolClient, items: CheckoutItem[]): Promise<{ success: true; items: CheckoutItem[] }>;
+  validateAndReserve(tx: PoolClient, items: readonly CheckoutItem[]): Promise<InventoryValidationResult>;
 }
 
 export interface InventoryLockResult {
-  reservationId: string;
-  lockTokens: Array<{ key: string; lockToken: string }>;
-  expiresAt: string;
+  reservation_id: string;
+  lock_tokens: Array<{ key: string; lock_token: string }>;
+  expires_at: string;
 }
 
 export interface InventoryLockPort {
-  acquire(userId: string, items: CheckoutItem[]): Promise<InventoryLockResult>;
-  release(reservationId: string, lockTokens: InventoryLockResult['lockTokens']): Promise<void>;
-  confirm(reservationId: string, lockTokens: InventoryLockResult['lockTokens']): Promise<void>;
+  acquire(user_id: string, items: readonly CheckoutItem[]): Promise<InventoryLockResult>;
+  release(reservation_id: string, lock_tokens: InventoryLockResult['lock_tokens']): Promise<void>;
+  confirm(reservation_id: string, lock_tokens: InventoryLockResult['lock_tokens']): Promise<void>;
 }
 
 export const PG_POOL = 'PG_POOL';
