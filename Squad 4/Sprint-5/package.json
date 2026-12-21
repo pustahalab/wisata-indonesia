@@ -1,0 +1,12 @@
+{
+  "name": "nusantarago-sprint5-extranet-transport",
+  "version": "1.0.0",
+  "description": "Extranet penginapan lokal (kalender kamar), marketplace transportasi lokal & kalkulator estimasi rute multi-moda - Sprint 5",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js",
+    "coverage": "node --test --experimental-test-coverage test/*.test.js"
+  },
+  "engines": { "node": ">=20" }
+}
