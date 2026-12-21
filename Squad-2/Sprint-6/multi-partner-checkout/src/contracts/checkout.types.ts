@@ -6,15 +6,22 @@ export type CheckoutItem =
   | { type: 'transport'; itemId: string; quantity: number; startDate: string; duration: number; priceUnit: 'per_hour' | 'per_day' | 'per_trip' };
 
 export interface InventoryValidationPort {
-  /** Must use tx and throw on any unavailable item; never owns transaction lifecycle. */
+  /** Return the exact validated cart (order may differ); throw if any line is unavailable. */
   validateAndReserve(tx: PoolClient, items: CheckoutItem[]): Promise<{ success: true; items: CheckoutItem[] }>;
 }
 
-export interface InventoryLockPort {
-  acquire(userId: string, items: CheckoutItem[]): Promise<{ reservationId: string; lockTokens: Array<{ key: string; lockToken: string }>; expiresAt: string }>;
-  release(reservationId: string, lockTokens: Array<{ key: string; lockToken: string }>): Promise<void>;
-  confirm(reservationId: string, lockTokens: Array<{ key: string; lockToken: string }>): Promise<void>;
+export interface InventoryLockResult {
+  reservationId: string;
+  lockTokens: Array<{ key: string; lockToken: string }>;
+  expiresAt: string;
 }
 
+export interface InventoryLockPort {
+  acquire(userId: string, items: CheckoutItem[]): Promise<InventoryLockResult>;
+  release(reservationId: string, lockTokens: InventoryLockResult['lockTokens']): Promise<void>;
+  confirm(reservationId: string, lockTokens: InventoryLockResult['lockTokens']): Promise<void>;
+}
+
+export const PG_POOL = 'PG_POOL';
 export const INVENTORY_VALIDATION = 'INVENTORY_VALIDATION';
 export const INVENTORY_LOCK = 'INVENTORY_LOCK';

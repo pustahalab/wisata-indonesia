@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { CheckoutService } = require('../dist/checkout/checkout.service');
+const { LockTokenCrypto } = require('../dist/checkout/lock-token-crypto');
 
-const enabled = Boolean(process.env.DATABASE_URL && process.env.CHECKOUT_TEST_USER_ID);
+const enabled = Boolean(process.env.DATABASE_URL && process.env.CHECKOUT_TEST_USER_ID && process.env.CHECKOUT_LOCK_TOKEN_KEY);
 test('persists a checkout and its lines atomically in PostgreSQL', { skip: !enabled }, async () => {
   const db = new Pool({ connectionString: process.env.DATABASE_URL });
   const key = `checkout-integration-${randomUUID()}`;
@@ -17,7 +18,7 @@ test('persists a checkout and its lines atomically in PostgreSQL', { skip: !enab
   };
   const inventory = { validateAndReserve: async (_tx, items) => ({ success: true, items }) };
   try {
-    const result = await new CheckoutService(db, inventory, locks).reserve(process.env.CHECKOUT_TEST_USER_ID, { idempotency_key: key, items: [item] });
+    const result = await new CheckoutService(db, inventory, locks, new LockTokenCrypto()).reserve(process.env.CHECKOUT_TEST_USER_ID, { idempotency_key: key, items: [item] });
     checkoutId = result.checkout_id;
     const stored = await db.query('SELECT COUNT(*)::int AS count FROM booking_items WHERE booking_id = $1', [checkoutId]);
     assert.equal(stored.rows[0].count, 1);

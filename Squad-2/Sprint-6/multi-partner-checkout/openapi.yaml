@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: NusantaraGo Multi-partner Checkout
-  version: 0.1.0
+  version: 0.2.0
 paths:
   /api/v1/checkouts/reserve:
     post:
@@ -14,9 +14,10 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [idempotency_key, items]
               properties:
-                idempotency_key: { type: string, minLength: 8, maxLength: 128 }
+                idempotency_key: { type: string, minLength: 8, maxLength: 128, pattern: '^[\w.-]+$' }
                 items:
                   type: array
                   minItems: 1
@@ -24,48 +25,54 @@ paths:
                   items:
                     oneOf:
                       - type: object
+                        additionalProperties: false
                         required: [type, itemId, quantity, visitDate]
                         properties:
-                          type: { const: ticket }
+                          type: { type: string, enum: [ticket] }
                           itemId: { type: string, format: uuid }
                           quantity: { type: integer, minimum: 1, maximum: 500 }
                           visitDate: { type: string, format: date }
                       - type: object
+                        additionalProperties: false
                         required: [type, itemId, quantity, checkInDate, checkOutDate]
                         properties:
-                          type: { const: accommodation }
+                          type: { type: string, enum: [accommodation] }
                           itemId: { type: string, format: uuid }
                           quantity: { type: integer, minimum: 1, maximum: 500 }
                           checkInDate: { type: string, format: date }
                           checkOutDate: { type: string, format: date }
                       - type: object
+                        additionalProperties: false
                         required: [type, itemId, quantity, startDate, duration, priceUnit]
                         properties:
-                          type: { const: transport }
+                          type: { type: string, enum: [transport] }
                           itemId: { type: string, format: uuid }
                           quantity: { type: integer, minimum: 1, maximum: 500 }
                           startDate: { type: string, format: date }
-                          duration: { type: integer, minimum: 1 }
-                          priceUnit: { type: string, enum: [per_hour, per_day, per_trip] }
+                          duration: { type: integer, minimum: 1, maximum: 365 }
+                          priceUnit: { type: string, enum: [per_hour, per_day, per_trip], description: 'per_hour is currently rejected by the date-only Squad 5 lock API.' }
       responses:
         '201':
-          description: Checkout reserved and awaiting payment
+          description: Checkout reserved and awaiting pricing/payment integration
           content:
             application/json:
               schema:
                 type: object
+                required: [checkout_id, booking_code, status, expires_at, reservation_id, reservation_status, items, idempotent, payment_ready]
                 properties:
                   checkout_id: { type: string, format: uuid }
                   booking_code: { type: string }
                   status: { type: string, enum: [unpaid] }
                   expires_at: { type: string, format: date-time }
                   reservation_id: { type: string }
+                  reservation_status: { type: string, enum: [locked, confirmed, released, expired] }
+                  items: { type: array, items: { type: object } }
                   idempotent: { type: boolean }
                   payment_ready: { type: boolean, enum: [false] }
-        '400': { description: Invalid checkout request }
+        '400': { description: Invalid request or unsupported inventory date semantics }
         '401': { description: Authentication required }
-        '409': { description: Inventory conflict }
-        '500': { description: Database or dependency failure }
+        '409': { description: Inventory unavailable, idempotency conflict, or expired reservation }
+        '503': { description: Database or inventory dependency unavailable }
 components:
   securitySchemes:
     bearerAuth:

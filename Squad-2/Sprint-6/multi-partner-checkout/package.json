@@ -1,10 +1,12 @@
 {
   "name": "nusantarago-multi-partner-checkout",
   "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node test/checkout.service.test.js && node test/checkout.integration.test.js"
+    "test": "npm run build && node test/checkout.service.test.js && node test/inventory-lock.adapter.test.js && node test/checkout.integration.test.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
