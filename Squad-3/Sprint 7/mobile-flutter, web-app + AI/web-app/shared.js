@@ -3,9 +3,11 @@
 
   const { INITIAL_DESTINATIONS, SPK_PROFILES } = root.NusantaraCustomData;
   const engine = root.NusantaraCustomEngine;
+  const aiService = root.NusantaraAiService;
 
-  const LS_DEST_KEY = "ng_s6_destinations_v1";
-  const LS_TRIPS_KEY = "ng_s6_custom_trips_v1";
+  const LS_DEST_KEY = "ng_s7_destinations_v1";
+  const LS_TRIPS_KEY = "ng_s7_custom_trips_v1";
+  const LS_AI_KEY = "ng_s7_ai_itineraries_v1";
 
   function rp(num) {
     return "Rp " + Math.round(Number(num) || 0).toLocaleString("id-ID");
@@ -201,14 +203,18 @@
   async function loadCatalogState() {
     let destinations = clone(INITIAL_DESTINATIONS);
     let savedTrips = [];
+    let aiItineraries = [];
     try {
       const cachedDest = localStorage.getItem(LS_DEST_KEY);
       if (cachedDest) destinations = JSON.parse(cachedDest);
       const cachedTrips = localStorage.getItem(LS_TRIPS_KEY);
       if (cachedTrips) savedTrips = JSON.parse(cachedTrips);
+      const cachedAi = localStorage.getItem(LS_AI_KEY);
+      if (cachedAi) aiItineraries = JSON.parse(cachedAi);
     } catch {
       destinations = clone(INITIAL_DESTINATIONS);
       savedTrips = [];
+      aiItineraries = [];
     }
 
     if (location.protocol.startsWith("http")) {
@@ -224,12 +230,59 @@
             savedTrips = data.savedTrips;
             localStorage.setItem(LS_TRIPS_KEY, JSON.stringify(savedTrips));
           }
+          if (Array.isArray(data.aiItineraries)) {
+            aiItineraries = data.aiItineraries;
+            localStorage.setItem(LS_AI_KEY, JSON.stringify(aiItineraries));
+          }
         }
       } catch {
         // Fallback offline localStorage
       }
     }
-    return { destinations, savedTrips, profiles: SPK_PROFILES };
+    return { destinations, savedTrips, aiItineraries, profiles: SPK_PROFILES };
+  }
+
+  async function requestAiItinerary(payload, localContext) {
+    if (location.protocol.startsWith("http")) {
+      try {
+        const res = await fetch("/api/ai-itinerary", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Gagal menyusun rencana perjalanan AI");
+        return data;
+      } catch (err) {
+        if (!(err instanceof TypeError)) {
+          throw err;
+        }
+      }
+    }
+
+    // Fallback offline murni di browser memakai UMD service
+    const dest = localContext.destination;
+    const ranking = localContext.ranking;
+    if (!ranking || !ranking.evaluations || !ranking.evaluations.length) {
+      throw new Error("Tidak ada kombinasi paket tur yang memenuhi filter radius atau stok.");
+    }
+    const topPackages = ranking.evaluations.slice(0, 3).map(aiService.summarizePackageForAi);
+    const plan = aiService.buildFallbackItinerary({
+      dest,
+      days: payload.days,
+      pax: payload.pax,
+      topPackages,
+      travelStyle: payload.travelStyle || "",
+    });
+    return {
+      itineraryId: "local-ai-" + Date.now(),
+      source: "fallback-local",
+      destination: { id: dest.id, name: dest.name, region: dest.region },
+      profileLabel: ranking.profileLabel,
+      spearmanRho: ranking.spearmanRho,
+      itinerary: plan,
+      recommendedPackages: topPackages,
+    };
   }
 
   async function saveCustomTrip(payload, fallbackPlan) {
@@ -246,12 +299,46 @@
         if (!res.ok) {
           throw new Error(data.error || "Gagal menyimpan paket kustom");
         }
-        plan = data.savedTrip || plan;
+        plan = data.trip || plan;
         savedTrips = data.savedTrips;
       } catch (err) {
-        if (err instanceof TypeError) {
-          // Offline fallback
-        } else {
+        if (!(err instanceof TypeError)) {
+          throw err;
+        }
+      }
+    }
+
+    if (!Array.isArray(savedTrips)) {
+      let current = [];
+      try {
+        current = JSON.parse(localStorage.getItem(LS_TRIPS_KEY) || "[]");
+      } catch {
+        current = [];
+      }
+      savedTrips = [plan, ...current.filter((t) => t.id !== plan.id)];
+    }
+    localStorage.setItem(LS_TRIPS_KEY, JSON.stringify(savedTrips));
+    return { plan, savedTrips };
+  }
+
+  async function bookAiPackageOneClick(payload, fallbackPlan) {
+    let savedTrips;
+    let plan = fallbackPlan;
+    if (location.protocol.startsWith("http")) {
+      try {
+        const res = await fetch("/api/ai-one-click-booking", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Gagal memproses pemesanan 1 klik");
+        }
+        plan = data.trip || plan;
+        savedTrips = data.savedTrips;
+      } catch (err) {
+        if (!(err instanceof TypeError)) {
           throw err;
         }
       }
@@ -289,23 +376,20 @@
           if (Array.isArray(data.savedTrips)) next = data.savedTrips;
         }
       } catch {
-        // Offline fallback
+        // Fallback offline
       }
     }
     localStorage.setItem(LS_TRIPS_KEY, JSON.stringify(next));
     return next;
   }
 
-  async function updateAccommodationInventory(destId, accId, patch) {
+  async function updateAccommodationInventory(_destId, accId, patch) {
     if (location.protocol.startsWith("http")) {
-      const res = await fetch(
-        `/api/inventory/accommodation/${encodeURIComponent(destId)}/${encodeURIComponent(accId)}`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
-        }
-      );
+      const res = await fetch(`/api/inventory/accommodations/${encodeURIComponent(accId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.destinations)) {
@@ -317,16 +401,13 @@
     return null;
   }
 
-  async function updateTransportInventory(destId, transId, patch) {
+  async function updateTransportInventory(_destId, transId, patch) {
     if (location.protocol.startsWith("http")) {
-      const res = await fetch(
-        `/api/inventory/transport/${encodeURIComponent(destId)}/${encodeURIComponent(transId)}`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
-        }
-      );
+      const res = await fetch(`/api/inventory/transports/${encodeURIComponent(transId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.destinations)) {
@@ -376,9 +457,16 @@
     return fresh;
   }
 
-  function buildFallbackPlan({ destination, evalItem, days, pax, profileKey }) {
+  function buildFallbackPlan({ destination, evalItem, days, pax, profileKey, aiMeta }) {
+    const nowCode = new Date().toISOString().slice(0, 10).replace(/-/g, "");
     return {
       id: "local-" + Date.now(),
+      bookingCode: aiMeta ? `NG-AI-${nowCode}-${Math.floor(100 + Math.random() * 900)}` : undefined,
+      isFromAi: Boolean(aiMeta),
+      aiItineraryId: aiMeta?.itineraryId || null,
+      aiItineraryTitle: aiMeta?.title || null,
+      aiSource: aiMeta?.source || null,
+      travelStyle: aiMeta?.travelStyle || "",
       destinationId: destination.id,
       destinationName: destination.name,
       accommodationId: evalItem.accommodation.id,
@@ -396,6 +484,7 @@
       profileKey,
       sawScore: evalItem.sawScore,
       topsisScore: evalItem.topsisScore,
+      matchScorePct: aiMeta?.matchScorePct || 0,
       createdAt: new Date().toISOString(),
     };
   }
@@ -404,7 +493,7 @@
     if (!listEl) return;
     if (!savedTrips.length) {
       listEl.innerHTML =
-        '<div class="empty-state">Belum ada paket kustom yang disimpan. Pilih kombinasi penginapan dan transportasi lalu tekan <strong>Simpan</strong>.</div>';
+        '<div class="empty-state">Belum ada paket atau pesanan 1 klik AI yang disimpan. Pilih rekomendasi lalu tekan <strong>Pesan 1 Klik</strong> atau <strong>Simpan</strong>.</div>';
       return;
     }
 
@@ -414,7 +503,11 @@
       <article class="history-card">
         <div class="saved-head">
           <div>
-            <strong>${esc(t.destinationName)}</strong>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong>${esc(t.destinationName)}</strong>
+              ${t.isFromAi ? `<span class="mini-tag green mono-data">1-Klik AI${t.bookingCode ? " · " + esc(t.bookingCode) : ""}</span>` : ""}
+            </div>
+            ${t.aiItineraryTitle ? `<div class="saved-meta" style="color:var(--pine);font-weight:600;">${esc(t.aiItineraryTitle)}</div>` : ""}
             <div class="saved-meta">${t.pricing.days} Hari ${t.pricing.nights} Malam · ${t.pricing.pax} Wisatawan · Hemat ${rp(t.pricing.costSaved)}</div>
           </div>
           <span class="badge-score mono-data">${t.totalDistanceKm.toFixed(2)} km · ${t.estimatedTravelMinutes} mnt</span>
@@ -429,7 +522,7 @@
             <span class="saved-save">Hemat ${t.timeSavedMinutes} menit perjalanan</span>
           </div>
           <div class="saved-actions">
-            <a class="btn-outline btn-sm" href="builder.html?dest=${encodeURIComponent(t.destinationId)}&acc=${encodeURIComponent(t.accommodationId)}&trans=${encodeURIComponent(t.transportId)}&days=${t.pricing.days}&pax=${t.pricing.pax}">Buka di Kustomisasi</a>
+            <a class="btn-outline btn-sm" href="builder.html?dest=${encodeURIComponent(t.destinationId)}&acc=${encodeURIComponent(t.accommodationId)}&trans=${encodeURIComponent(t.transportId)}&days=${t.pricing.days}&pax=${t.pricing.pax}${t.isFromAi ? "&autoAi=1" : ""}">Buka di Kustomisasi</a>
             <button type="button" class="btn-danger-outline" data-del-trip="${esc(t.id)}">Hapus</button>
           </div>
         </div>
@@ -452,21 +545,43 @@
           if (undoBtn) {
             undoBtn.onclick = async () => {
               undoBar.classList.add("hidden");
-              const restored = await saveCustomTrip(
-                {
-                  id: lastDeleted.id,
-                  destinationId: lastDeleted.destinationId,
-                  accommodationId: lastDeleted.accommodationId,
-                  transportId: lastDeleted.transportId,
-                  days: lastDeleted.pricing.days,
-                  pax: lastDeleted.pricing.pax,
-                  profileKey: lastDeleted.profileKey,
-                  sawScore: lastDeleted.sawScore,
-                  topsisScore: lastDeleted.topsisScore,
-                  createdAt: lastDeleted.createdAt,
-                },
-                lastDeleted
-              );
+              const restored = lastDeleted.isFromAi
+                ? await bookAiPackageOneClick(
+                    {
+                      id: lastDeleted.id,
+                      bookingCode: lastDeleted.bookingCode,
+                      destinationId: lastDeleted.destinationId,
+                      accommodationId: lastDeleted.accommodationId,
+                      transportId: lastDeleted.transportId,
+                      days: lastDeleted.pricing.days,
+                      pax: lastDeleted.pricing.pax,
+                      profileKey: lastDeleted.profileKey,
+                      aiItineraryId: lastDeleted.aiItineraryId,
+                      aiItineraryTitle: lastDeleted.aiItineraryTitle,
+                      aiSource: lastDeleted.aiSource,
+                      travelStyle: lastDeleted.travelStyle,
+                      sawScore: lastDeleted.sawScore,
+                      topsisScore: lastDeleted.topsisScore,
+                      matchScorePct: lastDeleted.matchScorePct,
+                      createdAt: lastDeleted.createdAt,
+                    },
+                    lastDeleted
+                  )
+                : await saveCustomTrip(
+                    {
+                      id: lastDeleted.id,
+                      destinationId: lastDeleted.destinationId,
+                      accommodationId: lastDeleted.accommodationId,
+                      transportId: lastDeleted.transportId,
+                      days: lastDeleted.pricing.days,
+                      pax: lastDeleted.pricing.pax,
+                      profileKey: lastDeleted.profileKey,
+                      sawScore: lastDeleted.sawScore,
+                      topsisScore: lastDeleted.topsisScore,
+                      createdAt: lastDeleted.createdAt,
+                    },
+                    lastDeleted
+                  );
               onUpdateTrips(restored.savedTrips);
             };
           }
@@ -485,13 +600,16 @@
     esc,
     clone,
     engine,
+    aiService,
     closeTopLayer,
     runViewTransition,
     setCollapsibleState,
     attachDialogLightDismiss,
     initAnchoredPopovers,
     loadCatalogState,
+    requestAiItinerary,
     saveCustomTrip,
+    bookAiPackageOneClick,
     deleteCustomTrip,
     updateAccommodationInventory,
     updateTransportInventory,

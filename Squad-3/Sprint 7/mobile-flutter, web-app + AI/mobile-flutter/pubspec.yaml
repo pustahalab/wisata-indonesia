@@ -1,5 +1,5 @@
-name: nusantarago_custom_trip
-description: "NusantaraGo Sprint 6 Custom Trip Recommendation"
+name: nusantarago_ai_packages
+description: "NusantaraGo Sprint 7 Integrasi Paket Tur ke Output AI"
 publish_to: 'none'
 version: 1.0.0+1
 

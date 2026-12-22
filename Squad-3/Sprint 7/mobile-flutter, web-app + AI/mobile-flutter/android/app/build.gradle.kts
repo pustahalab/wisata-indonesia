@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "id.nusantarago.nusantarago_custom_trip"
+    namespace = "id.nusantarago.nusantarago_ai_packages"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "id.nusantarago.nusantarago_custom_trip"
+        applicationId = "id.nusantarago.nusantarago_ai_packages"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

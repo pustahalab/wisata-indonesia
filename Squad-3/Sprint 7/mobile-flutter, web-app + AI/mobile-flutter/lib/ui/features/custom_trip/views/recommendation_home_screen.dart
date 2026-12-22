@@ -102,6 +102,17 @@ class RecommendationHomeScreen extends StatelessWidget {
             ),
             actions: [
               IconButton(
+                key: const Key('btn_quick_to_ai'),
+                tooltip: 'Susun Jadwal AI',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  viewModel.setNavIndex(1);
+                  viewModel.generateAiItinerary();
+                },
+                icon: Icon(Icons.auto_awesome, color: palette.gold),
+              ),
+              IconButton(
                 key: const Key('btn_open_saved_trips'),
                 tooltip: 'Riwayat Paket Kustom',
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),

@@ -29,7 +29,7 @@ class SavedTripsSheet extends StatelessWidget {
                   children: [
                     const Expanded(
                       child: Text(
-                        'Paket Kustom Tersimpan',
+                        'Riwayat & Pesanan 1-Klik AI',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
@@ -89,7 +89,7 @@ class SavedTripsSheet extends StatelessWidget {
                       border: Border.all(color: palette.border),
                     ),
                     child: Text(
-                      'Belum ada paket kustom disimpan. Tekan Simpan pada kombinasi rekomendasi.',
+                      'Belum ada paket tersimpan. Buka tab Jadwal AI lalu tekan Pesan 1 Klik.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: palette.muted),
                     ),
@@ -104,14 +104,53 @@ class SavedTripsSheet extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    trip.destinationName,
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                    ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        trip.destinationName,
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      if (trip.isFromAi) ...[
+                                        const SizedBox(height: 4),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: palette.savingsBg,
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            '1-Klik AI${trip.bookingCode != null ? ' · ${trip.bookingCode}' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800,
+                                              color: palette.savings,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          trip.aiItineraryTitle!,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: palette.accent,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                                 IconButton(
@@ -134,16 +173,18 @@ class SavedTripsSheet extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 6),
-                            Row(
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    '${trip.totalDistanceKm.toStringAsFixed(2)} km · ${trip.estimatedTravelMinutes} mnt (hemat ${trip.timeSavedMinutes} mnt)',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: palette.savings,
-                                    ),
+                                Text(
+                                  '${trip.totalDistanceKm.toStringAsFixed(2)} km · ${trip.estimatedTravelMinutes} mnt (hemat ${trip.timeSavedMinutes} mnt)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: palette.savings,
                                   ),
                                 ),
                                 Text(

@@ -1,0 +1,5 @@
+# Data runtime lokal dan kredensial environment
+data/
+.env
+.env.*
+!.env.example

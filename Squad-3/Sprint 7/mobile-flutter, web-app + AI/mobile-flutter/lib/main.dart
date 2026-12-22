@@ -5,17 +5,17 @@ import 'ui/features/custom_trip/view_models/custom_trip_view_model.dart';
 import 'ui/features/custom_trip/views/main_shell_screen.dart';
 
 void main() {
-  runApp(const NusantaraCustomTripApp());
+  runApp(const NusantaraAiPackagesApp());
 }
 
-class NusantaraCustomTripApp extends StatefulWidget {
-  const NusantaraCustomTripApp({super.key});
+class NusantaraAiPackagesApp extends StatefulWidget {
+  const NusantaraAiPackagesApp({super.key});
 
   @override
-  State<NusantaraCustomTripApp> createState() => _NusantaraCustomTripAppState();
+  State<NusantaraAiPackagesApp> createState() => _NusantaraAiPackagesAppState();
 }
 
-class _NusantaraCustomTripAppState extends State<NusantaraCustomTripApp> {
+class _NusantaraAiPackagesAppState extends State<NusantaraAiPackagesApp> {
   late final CustomTripViewModel _viewModel;
 
   @override
@@ -33,7 +33,7 @@ class _NusantaraCustomTripAppState extends State<NusantaraCustomTripApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'NusantaraGo Paket Kustom',
+      title: 'NusantaraGo AI Paket',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       themeMode: ThemeMode.light,
