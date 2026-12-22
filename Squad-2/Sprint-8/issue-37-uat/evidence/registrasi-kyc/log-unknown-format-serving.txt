@@ -1,0 +1,6 @@
+HTTP_STATUS=200
+CONTENT_TYPE=application/octet-stream
+CONTENT_DISPOSITION=attachment; filename="format-tidak-dikenal.exe"; filename*=UTF-8''format-tidak-dikenal.exe
+BYTE_LENGTH=7
+BODY_MATCHES_STORAGE=true
+EXIT_CODE=0

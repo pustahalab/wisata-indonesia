@@ -1,0 +1,6 @@
+ROWS=3
+STATUS_COUNTS={"verified":1,"pending":1,"rejected":1}
+UNKNOWN_FILE_STATUS=pending
+UNKNOWN_FILE_MIME=application/octet-stream
+UNKNOWN_FILE_BASE64_STORED=true
+EXIT_CODE=0
