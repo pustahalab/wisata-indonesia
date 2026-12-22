@@ -8,6 +8,7 @@
   const state = {
     destinations: [],
     savedTrips: [],
+    aiItineraries: [],
     destFilter: "all",
     activeTab: "accommodation",
     addPanelOpen: false,
@@ -73,6 +74,7 @@
       }
     }
     const avgDist = distCount ? (distSum / distCount).toFixed(2) : "0.00";
+    const aiBookingsCount = state.savedTrips.filter((t) => t.isFromAi).length;
 
     els.mitraKpiGrid.innerHTML = `
       <div class="kpi-tile">
@@ -83,17 +85,17 @@
       <div class="kpi-tile">
         <div class="kpi-label">Armada Aktif</div>
         <div class="kpi-val mono-data">${activeTrans} Layanan</div>
-        <div class="kpi-sub">Siap jemput wisatawan</div>
+        <div class="kpi-sub">Rata-rata ${avgDist.replace(".", ",")} km</div>
       </div>
       <div class="kpi-tile">
-        <div class="kpi-label">Rata-rata Jarak</div>
-        <div class="kpi-val mono-data">${avgDist.replace(".", ",")} km</div>
-        <div class="kpi-sub">Basis koordinat WGS84</div>
+        <div class="kpi-label">Jadwal AI Dibuat</div>
+        <div class="kpi-val mono-data">${state.aiItineraries.length} Rencana</div>
+        <div class="kpi-sub">Gemini &amp; fallback lokal</div>
       </div>
       <div class="kpi-tile highlight">
-        <div class="kpi-label">Paket Tersimpan</div>
-        <div class="kpi-val mono-data">${state.savedTrips.length} Rencana</div>
-        <div class="kpi-sub">Riwayat wisatawan</div>
+        <div class="kpi-label">Pesanan 1-Klik AI</div>
+        <div class="kpi-val mono-data">${aiBookingsCount} Pesanan</div>
+        <div class="kpi-sub">Dari ${state.savedTrips.length} total riwayat</div>
       </div>`;
     updateSavedBadge();
   }
@@ -158,11 +160,11 @@
                 dest.id
               )}|${S.esc(a.id)}">${a.isActive === false ? "Nonaktif" : "Aktif"}</button>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end;">
+            <div class="inv-controls-row">
               <div class="field-group">
                 <label class="field-label">Tarif per Malam (Rp)</label>
-                <div style="display:flex;gap:6px;">
-                  <input class="field-input mono-data" type="number" min="50000" step="5000" value="${a.pricePerNight}" id="price-acc-${S.esc(
+                <div style="display:flex;gap:6px;min-width:0;">
+                  <input class="field-input mono-data" style="min-width:0;flex:1;" type="number" min="50000" step="5000" value="${a.pricePerNight}" id="price-acc-${S.esc(
             a.id
           )}" />
                   <button type="button" class="btn-primary btn-sm" data-save-acc-price="${S.esc(
@@ -198,11 +200,11 @@
                 dest.id
               )}|${S.esc(t.id)}">${t.isActive === false ? "Nonaktif" : "Aktif"}</button>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end;">
+            <div class="inv-controls-row">
               <div class="field-group">
                 <label class="field-label">Tarif per Hari (Rp)</label>
-                <div style="display:flex;gap:6px;">
-                  <input class="field-input mono-data" type="number" min="50000" step="5000" value="${t.pricePerDay}" id="price-trans-${S.esc(
+                <div style="display:flex;gap:6px;min-width:0;">
+                  <input class="field-input mono-data" style="min-width:0;flex:1;" type="number" min="50000" step="5000" value="${t.pricePerDay}" id="price-trans-${S.esc(
             t.id
           )}" />
                   <button type="button" class="btn-primary btn-sm" data-save-trans-price="${S.esc(
@@ -346,6 +348,7 @@
     const catalog = await S.loadCatalogState();
     state.destinations = catalog.destinations;
     state.savedTrips = catalog.savedTrips;
+    state.aiItineraries = catalog.aiItineraries || [];
 
     renderKpis();
     renderSelectors();
@@ -433,7 +436,8 @@
       els.savedUndoBar.classList.add("hidden");
       const latest = await S.loadCatalogState();
       state.savedTrips = latest.savedTrips;
-      updateSavedBadge();
+      state.aiItineraries = latest.aiItineraries || [];
+      renderKpis();
       renderSavedDialog();
       if (!els.savedDialog.open) els.savedDialog.showModal();
     });

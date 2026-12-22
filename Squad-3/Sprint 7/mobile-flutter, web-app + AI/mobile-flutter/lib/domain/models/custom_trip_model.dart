@@ -409,6 +409,9 @@ class SavedCustomTrip {
   final double sawScore;
   final double topsisScore;
   final DateTime createdAt;
+  final String? bookingCode;
+  final String? aiItineraryTitle;
+  final String? aiSource;
 
   const SavedCustomTrip({
     required this.id,
@@ -424,7 +427,86 @@ class SavedCustomTrip {
     required this.sawScore,
     required this.topsisScore,
     required this.createdAt,
+    this.bookingCode,
+    this.aiItineraryTitle,
+    this.aiSource,
   });
+
+  bool get isFromAi => aiItineraryTitle != null && aiItineraryTitle!.isNotEmpty;
+}
+
+@immutable
+class AiRecommendedPackage {
+  final int rank;
+  final String comboId;
+  final String label;
+  final double matchScorePct;
+  final String accommodationId;
+  final String accommodationName;
+  final String roomName;
+  final List<String> facilities;
+  final String transportId;
+  final String transportModel;
+  final String hubName;
+  final double totalDistanceKm;
+  final int estimatedTravelMinutes;
+  final int timeSavedMinutes;
+  final int finalTotal;
+  final int costSaved;
+  final int roomsNeeded;
+  final int vehiclesNeeded;
+  final double sawScore;
+  final double topsisScore;
+
+  const AiRecommendedPackage({
+    required this.rank,
+    required this.comboId,
+    required this.label,
+    required this.matchScorePct,
+    required this.accommodationId,
+    required this.accommodationName,
+    required this.roomName,
+    required this.facilities,
+    required this.transportId,
+    required this.transportModel,
+    required this.hubName,
+    required this.totalDistanceKm,
+    required this.estimatedTravelMinutes,
+    required this.timeSavedMinutes,
+    required this.finalTotal,
+    required this.costSaved,
+    required this.roomsNeeded,
+    required this.vehiclesNeeded,
+    required this.sawScore,
+    required this.topsisScore,
+  });
+
+  factory AiRecommendedPackage.fromJson(Map<String, dynamic> json) {
+    final rawFacilities = (json['facilities'] as List?) ?? const [];
+    return AiRecommendedPackage(
+      rank: (json['rank'] as num?)?.toInt() ?? 1,
+      comboId: (json['comboId'] ?? '').toString(),
+      label: (json['label'] ?? 'Rekomendasi').toString(),
+      matchScorePct: (json['matchScorePct'] as num?)?.toDouble() ?? 85.0,
+      accommodationId: (json['accommodationId'] ?? '').toString(),
+      accommodationName: (json['accommodationName'] ?? '').toString(),
+      roomName: (json['roomName'] ?? '').toString(),
+      facilities: rawFacilities.map((e) => e.toString()).toList(),
+      transportId: (json['transportId'] ?? '').toString(),
+      transportModel: (json['transportModel'] ?? '').toString(),
+      hubName: (json['hubName'] ?? '').toString(),
+      totalDistanceKm: (json['totalDistanceKm'] as num?)?.toDouble() ?? 0.0,
+      estimatedTravelMinutes:
+          (json['estimatedTravelMinutes'] as num?)?.toInt() ?? 0,
+      timeSavedMinutes: (json['timeSavedMinutes'] as num?)?.toInt() ?? 0,
+      finalTotal: (json['finalTotal'] as num?)?.toInt() ?? 0,
+      costSaved: (json['costSaved'] as num?)?.toInt() ?? 0,
+      roomsNeeded: (json['roomsNeeded'] as num?)?.toInt() ?? 1,
+      vehiclesNeeded: (json['vehiclesNeeded'] as num?)?.toInt() ?? 1,
+      sawScore: (json['sawScore'] as num?)?.toDouble() ?? 0.0,
+      topsisScore: (json['topsisScore'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
 }
 
 @immutable
@@ -469,7 +551,11 @@ class AiItineraryDay {
       day: (json['day'] as num?)?.toInt() ?? 1,
       theme: (json['theme'] ?? '').toString(),
       activities: rawActs
-          .map((e) => AiItineraryActivity.fromJson(Map<String, dynamic>.from(e)))
+          .map(
+            (e) => AiItineraryActivity.fromJson(
+              Map<String, dynamic>.from(e as Map),
+            ),
+          )
           .toList(),
     );
   }
@@ -478,36 +564,58 @@ class AiItineraryDay {
 @immutable
 class AiItineraryResult {
   final String source;
+  final String destinationId;
   final String title;
   final String summary;
   final String recommendedPackageReason;
   final List<AiItineraryDay> days;
-  final List> recommendedPackages;
+  final List<AiRecommendedPackage> recommendedPackages;
+  final List<String> tips;
 
   const AiItineraryResult({
     required this.source,
+    required this.destinationId,
     required this.title,
     required this.summary,
     required this.recommendedPackageReason,
     required this.days,
     required this.recommendedPackages,
+    required this.tips,
   });
 
-  factory AiItineraryResult.fromJson(Map<String, dynamic> json) {
-    final itinerary = Map<String, dynamic>.from(json['itinerary'] ?? const {});
+  factory AiItineraryResult.fromJson(
+    Map<String, dynamic> json, {
+    required String fallbackDestinationId,
+  }) {
+    final itinerary = Map<String, dynamic>.from(
+      (json['itinerary'] as Map?) ?? const {},
+    );
+    final destMap = Map<String, dynamic>.from(
+      (json['destination'] as Map?) ?? const {},
+    );
     final rawDays = (itinerary['days'] as List?) ?? const [];
     final rawPkgs = (json['recommendedPackages'] as List?) ?? const [];
+    final rawTips = (itinerary['tips'] as List?) ?? const [];
     return AiItineraryResult(
-      source: (json['source'] ?? '').toString(),
+      source: (json['source'] ?? 'fallback-local').toString(),
+      destinationId: (destMap['id'] ?? fallbackDestinationId).toString(),
       title: (itinerary['title'] ?? '').toString(),
       summary: (itinerary['summary'] ?? '').toString(),
-      recommendedPackageReason:
-          (itinerary['recommendedPackageReason'] ?? '').toString(),
+      recommendedPackageReason: (itinerary['recommendedPackageReason'] ?? '')
+          .toString(),
       days: rawDays
-          .map((e) => AiItineraryDay.fromJson(Map<String, dynamic>.from(e)))
+          .map(
+            (e) => AiItineraryDay.fromJson(Map<String, dynamic>.from(e as Map)),
+          )
           .toList(),
-      recommendedPackages:
-          rawPkgs.map((e) => Map<String, dynamic>.from(e)).toList(),
+      recommendedPackages: rawPkgs
+          .map(
+            (e) => AiRecommendedPackage.fromJson(
+              Map<String, dynamic>.from(e as Map),
+            ),
+          )
+          .toList(),
+      tips: rawTips.map((e) => e.toString()).toList(),
     );
   }
 }

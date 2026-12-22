@@ -197,13 +197,13 @@
         topEval.accommodation.id
       )}&trans=${encodeURIComponent(topEval.transport.id)}&days=${
         state.days
-      }&pax=${state.pax}&profile=${encodeURIComponent(state.profileKey)}`;
+      }&pax=${state.pax}&profile=${encodeURIComponent(state.profileKey)}&autoAi=1`;
     } else {
       els.spotlightPairPreview.innerHTML =
         '<div class="field-hint">Tidak ada kombinasi dalam radius saat ini.</div>';
       els.spotlightTotal.textContent = "-";
       els.spotlightSavings.textContent = "Perlebar radius pencarian";
-      els.openBuilderLink.href = `builder.html?dest=${encodeURIComponent(dest.id)}`;
+      els.openBuilderLink.href = `builder.html?dest=${encodeURIComponent(dest.id)}&autoAi=1`;
     }
 
     const q = state.searchQuery.trim().toLowerCase();
@@ -239,7 +239,7 @@
           item.transport.id
         )}&days=${state.days}&pax=${state.pax}&profile=${encodeURIComponent(
           state.profileKey
-        )}`;
+        )}&autoAi=1`;
 
         return `
         <article class="pkg-card" style="view-transition-name:card-${S.esc(
@@ -265,9 +265,7 @@
                     item.accommodation.roomName
                   )} · ${S.esc(TIER_LABELS[item.accommodation.tier] || "")}</div>
                 </div>
-                <span class="pair-dist">${item.accommodationDistanceKm.toFixed(
-                  2
-                )} km</span>
+                <span class="pair-dist">${item.accommodationDistanceKm.toFixed(2)} km</span>
               </div>
               <div class="pair-line" style="border-top:1px dashed var(--border);padding-top:6px;">
                 <div>
@@ -276,9 +274,7 @@
                     VEHICLE_LABELS[item.transport.vehicleType] || ""
                   )} · ${S.esc(SCHEME_LABELS[item.transport.rentalScheme] || "")}</div>
                 </div>
-                <span class="pair-dist">${item.transportDistanceKm.toFixed(
-                  2
-                )} km</span>
+                <span class="pair-dist">${item.transportDistanceKm.toFixed(2)} km</span>
               </div>
             </div>
 
@@ -289,15 +285,11 @@
 
             <div class="pkg-foot">
               <div class="price-block">
-                <strong class="num-tabular">${S.rp(
-                  item.pricing.finalTotal
-                )}</strong>
-                <span class="num-tabular">Hemat ${S.rp(
-                  item.pricing.costSaved
-                )} vs terpisah</span>
+                <strong class="num-tabular">${S.rp(item.pricing.finalTotal)}</strong>
+                <span class="num-tabular">Hemat ${S.rp(item.pricing.costSaved)} vs terpisah</span>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <a class="btn-outline btn-sm" href="${builderUrl}">Kustomisasi</a>
+                <a class="btn-outline btn-sm" href="${builderUrl}">Jadwal AI</a>
                 <button type="button" class="btn-accent btn-sm" data-save-combo="${S.esc(
                   item.comboId
                 )}">Simpan</button>
@@ -406,38 +398,12 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td><strong>Jarak Penginapan</strong></td><td class="mono-data">${items[0].accommodationDistanceKm.toFixed(
-              2
-            )} km</td><td class="mono-data">${items[1].accommodationDistanceKm.toFixed(
-      2
-    )} km</td></tr>
-            <tr><td><strong>Jarak Hub Transportasi</strong></td><td class="mono-data">${items[0].transportDistanceKm.toFixed(
-              2
-            )} km</td><td class="mono-data">${items[1].transportDistanceKm.toFixed(
-      2
-    )} km</td></tr>
-            <tr><td><strong>Estimasi Waktu Tempuh</strong></td><td class="mono-data">${
-              items[0].estimatedTravelMinutes
-            } mnt (hemat ${items[0].timeSavedMinutes} mnt)</td><td class="mono-data">${
-      items[1].estimatedTravelMinutes
-    } mnt (hemat ${items[1].timeSavedMinutes} mnt)</td></tr>
-            <tr><td><strong>Total Biaya Paket</strong></td><td class="mono-data">${S.rp(
-              items[0].pricing.finalTotal
-            )}</td><td class="mono-data">${S.rp(
-      items[1].pricing.finalTotal
-    )}</td></tr>
-            <tr><td><strong>Hemat vs Terpisah</strong></td><td class="mono-data">${S.rp(
-              items[0].pricing.costSaved
-            )}</td><td class="mono-data">${S.rp(
-      items[1].pricing.costSaved
-    )}</td></tr>
-            <tr><td><strong>Skor SAW / TOPSIS</strong></td><td class="mono-data">${items[0].sawScore.toFixed(
-              4
-            )} / ${items[0].topsisScore.toFixed(
-      4
-    )}</td><td class="mono-data">${items[1].sawScore.toFixed(
-      4
-    )} / ${items[1].topsisScore.toFixed(4)}</td></tr>
+            <tr><td><strong>Jarak Penginapan</strong></td><td class="mono-data">${items[0].accommodationDistanceKm.toFixed(2)} km</td><td class="mono-data">${items[1].accommodationDistanceKm.toFixed(2)} km</td></tr>
+            <tr><td><strong>Jarak Hub Transportasi</strong></td><td class="mono-data">${items[0].transportDistanceKm.toFixed(2)} km</td><td class="mono-data">${items[1].transportDistanceKm.toFixed(2)} km</td></tr>
+            <tr><td><strong>Estimasi Waktu Tempuh</strong></td><td class="mono-data">${items[0].estimatedTravelMinutes} mnt (hemat ${items[0].timeSavedMinutes} mnt)</td><td class="mono-data">${items[1].estimatedTravelMinutes} mnt (hemat ${items[1].timeSavedMinutes} mnt)</td></tr>
+            <tr><td><strong>Total Biaya Paket</strong></td><td class="mono-data">${S.rp(items[0].pricing.finalTotal)}</td><td class="mono-data">${S.rp(items[1].pricing.finalTotal)}</td></tr>
+            <tr><td><strong>Hemat vs Terpisah</strong></td><td class="mono-data">${S.rp(items[0].pricing.costSaved)}</td><td class="mono-data">${S.rp(items[1].pricing.costSaved)}</td></tr>
+            <tr><td><strong>Skor SAW / TOPSIS</strong></td><td class="mono-data">${items[0].sawScore.toFixed(4)} / ${items[0].topsisScore.toFixed(4)}</td><td class="mono-data">${items[1].sawScore.toFixed(4)} / ${items[1].topsisScore.toFixed(4)}</td></tr>
           </tbody>
         </table>
       </div>`;

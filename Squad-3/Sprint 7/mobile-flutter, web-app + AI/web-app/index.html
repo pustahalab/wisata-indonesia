@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NusantaraGo · Mesin Rekomendasi Paket Kustom Terdekat</title>
+  <title>NusantaraGo · Integrasi Paket Tur ke Output AI</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -31,7 +31,7 @@
 
       <nav class="nav-links" aria-label="Navigasi Utama">
         <a href="index.html" class="nav-link active" aria-current="page">Rekomendasi</a>
-        <a href="builder.html" class="nav-link">Kustomisasi</a>
+        <a href="builder.html" class="nav-link">Jadwal AI</a>
         <button type="button" id="openSavedBtn" class="nav-link">
           Riwayat <span id="savedCountBadge" class="count-badge empty">0</span>
         </button>
@@ -40,11 +40,11 @@
     </div>
   </header>
 
-  <section class="spotlight-band" aria-label="Sorotan Paket Kustom Destinasi">
+  <section class="spotlight-band" aria-label="Sorotan Integrasi Paket Tur AI">
     <div class="container spotlight-grid">
       <div class="spotlight-copy">
-        <h1>Pasangkan destinasi dengan penginapan &amp; transportasi terdekat</h1>
-        <p id="heroTagline">Pilih destinasi wisata, atur durasi dan jumlah peserta, lalu biarkan sistem memasangkan penginapan serta armada terdekat agar lebih hemat waktu dan biaya.</p>
+        <h1>Rencana perjalanan AI langsung terhubung ke paket tur siap pesan</h1>
+        <p id="heroTagline">Pilih destinasi wisata, atur durasi dan jumlah peserta, lalu biarkan AI menyusun jadwal harian memakai paket penginapan dan armada terbaik SPK agar bisa dipesan dalam 1 klik.</p>
 
         <div class="tier-preview-block">
           <span class="tier-preview-label">Prioritas rekomendasi kombinasi (SAW &amp; TOPSIS):</span>
@@ -54,7 +54,7 @@
         <div class="spotlight-rule-strip">
           <span class="rule-chip">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-            Potongan paket kustom 5%
+            Integrasi Gemini AI + Fallback Lokal
           </span>
           <span class="rule-chip">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
@@ -62,7 +62,7 @@
           </span>
           <span class="rule-chip">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-            Jarak Haversine WGS84
+            Pesan Paket 1 Klik
           </span>
         </div>
       </div>
@@ -89,8 +89,8 @@
               <strong id="spotlightTotal">Rp 0</strong>
               <span id="spotlightSavings">Estimasi hemat biaya &amp; waktu</span>
             </div>
-            <a id="openBuilderLink" href="builder.html" class="btn-accent">
-              Kustomisasi
+            <a id="openBuilderLink" href="builder.html?autoAi=1" class="btn-accent">
+              Susun Jadwal AI
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
             </a>
           </div>
@@ -169,8 +169,8 @@
     <div class="drawer-panel">
       <div class="drawer-head">
         <div>
-          <h2 id="savedTitle">Riwayat Paket Kustom Tersimpan</h2>
-          <span class="field-hint">Daftar kombinasi penginapan dan transportasi pilihan Anda</span>
+          <h2 id="savedTitle">Riwayat Pesanan &amp; Paket Tersimpan</h2>
+          <span class="field-hint">Termasuk pesanan 1 klik langsung dari output rencana perjalanan AI</span>
         </div>
         <button type="button" id="closeSavedBtn" class="btn-outline">Tutup</button>
       </div>
@@ -188,6 +188,7 @@
 
   <script src="data.js"></script>
   <script src="recommendation-engine.js"></script>
+  <script src="ai-itinerary-service.js"></script>
   <script src="shared.js"></script>
   <script src="home.js"></script>
 </body>

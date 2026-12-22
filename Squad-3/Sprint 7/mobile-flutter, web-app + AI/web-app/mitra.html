@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NusantaraGo · Portal Inventori Penginapan &amp; Armada</title>
+  <title>NusantaraGo · Portal Inventori &amp; Konversi AI</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -23,7 +23,7 @@
 
       <nav class="nav-links" aria-label="Navigasi Utama">
         <a href="index.html" class="nav-link">Rekomendasi</a>
-        <a href="builder.html" class="nav-link">Kustomisasi</a>
+        <a href="builder.html" class="nav-link">Jadwal AI</a>
         <button type="button" id="openSavedBtn" class="nav-link">
           Riwayat <span id="savedCountBadge" class="count-badge empty">0</span>
         </button>
@@ -35,12 +35,12 @@
   <main class="container agency-page">
     <div class="agency-toolbar">
       <div>
-        <h1>Portal Inventori Penginapan &amp; Armada</h1>
-        <span class="field-hint">Kelola ketersediaan kamar, unit armada, tarif harian, dan titik jemput di setiap destinasi.</span>
+        <h1>Portal Inventori &amp; Konversi Paket AI</h1>
+        <span class="field-hint">Kelola ketersediaan kamar, unit armada, tarif harian, dan pantau pesanan 1 klik dari output AI.</span>
       </div>
       <div class="agency-controls">
         <select id="mitraDestFilter" class="field-select" aria-label="Filter destinasi"></select>
-        <a href="builder.html" class="btn-outline">Lihat Kustomisasi</a>
+        <a href="builder.html?autoAi=1" class="btn-outline">Buka Jadwal AI</a>
         <button type="button" id="toggleAddPanelBtn" class="btn-accent" aria-expanded="false">+ Tambah Komponen</button>
         <button type="button" id="resetInventoryBtn" class="btn-outline">Reset</button>
       </div>
@@ -108,8 +108,8 @@
     <div class="drawer-panel">
       <div class="drawer-head">
         <div>
-          <h2 id="savedTitle">Riwayat Paket Kustom Tersimpan</h2>
-          <span class="field-hint">Daftar rencana perjalanan kustom tersimpan</span>
+          <h2 id="savedTitle">Riwayat Pesanan &amp; Paket Tersimpan</h2>
+          <span class="field-hint">Termasuk pesanan 1 klik langsung dari output rencana perjalanan AI</span>
         </div>
         <button type="button" id="closeSavedBtn" class="btn-outline">Tutup</button>
       </div>
@@ -127,6 +127,7 @@
 
   <script src="data.js"></script>
   <script src="recommendation-engine.js"></script>
+  <script src="ai-itinerary-service.js"></script>
   <script src="shared.js"></script>
   <script src="mitra.js"></script>
 </body>

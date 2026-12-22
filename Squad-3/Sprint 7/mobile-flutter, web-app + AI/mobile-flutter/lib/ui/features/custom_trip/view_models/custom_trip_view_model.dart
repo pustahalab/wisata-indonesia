@@ -1,15 +1,14 @@
-import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/custom_trip_repository.dart';
 import '../../../../domain/models/custom_trip_model.dart';
+import '../../../../domain/use_cases/ai_itinerary_use_case.dart';
 import '../../../../domain/use_cases/custom_trip_recommendation_use_case.dart';
-
 
 class CustomTripViewModel extends ChangeNotifier {
   final CustomTripRepository _repository;
   final CustomTripRecommendationUseCase _useCase;
+  final AiItineraryUseCase _aiUseCase;
 
   List<DestinationItem> _destinations = [];
   String _selectedDestinationId = 'kawah-ijen';
@@ -24,11 +23,18 @@ class CustomTripViewModel extends ChangeNotifier {
   SavedCustomTrip? _lastDeletedTrip;
   int _navIndex = 0;
 
+  bool _isGeneratingAi = false;
+  String? _aiError;
+  AiItineraryResult? _aiItinerary;
+  String _travelStyle = 'Foto sunrise';
 
+  CustomTripViewModel({
     CustomTripRepository? repository,
     CustomTripRecommendationUseCase? useCase,
+    AiItineraryUseCase? aiUseCase,
   }) : _repository = repository ?? CustomTripRepository(),
-       _useCase = useCase ?? CustomTripRecommendationUseCase() {
+       _useCase = useCase ?? CustomTripRecommendationUseCase(),
+       _aiUseCase = aiUseCase ?? AiItineraryUseCase() {
     _destinations = _repository.loadInitialDestinations();
     _syncDefaultPair();
   }
@@ -43,6 +49,14 @@ class CustomTripViewModel extends ChangeNotifier {
   List<SavedCustomTrip> get savedTrips => List.unmodifiable(_savedTrips);
   SavedCustomTrip? get lastDeletedTrip => _lastDeletedTrip;
   int get navIndex => _navIndex;
+
+  bool get isGeneratingAi => _isGeneratingAi;
+  String? get aiError => _aiError;
+  AiItineraryResult? get aiItinerary => _aiItinerary;
+  String get travelStyle => _travelStyle;
+
+  int get aiOneClickBookingsCount =>
+      _savedTrips.where((t) => t.isFromAi).length;
 
   DestinationItem get currentDestination => _destinations.firstWhere(
     (d) => d.id == _selectedDestinationId,
@@ -120,6 +134,11 @@ class CustomTripViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setTravelStyle(String style) {
+    _travelStyle = style;
+    notifyListeners();
+  }
+
   void selectDestination(String destId) {
     if (_selectedDestinationId == destId) return;
     _selectedDestinationId = destId;
@@ -173,6 +192,94 @@ class CustomTripViewModel extends ChangeNotifier {
   void pickTransport(String transId) {
     _selectedTransId = transId;
     notifyListeners();
+  }
+
+  Future<void> generateAiItinerary({
+    String? travelStyle,
+    String? apiBaseUrl,
+  }) async {
+    if (travelStyle != null) {
+      _travelStyle = travelStyle;
+    }
+    _isGeneratingAi = true;
+    _aiError = null;
+    notifyListeners();
+
+    try {
+      final result = await _aiUseCase.generateFromBackendOrFallback(
+        destination: currentDestination,
+        days: _days,
+        pax: _pax,
+        maxRadiusKm: _maxRadiusKm,
+        profile: _profile,
+        ranking: rankingResult,
+        travelStyle: _travelStyle,
+        apiBaseUrl: apiBaseUrl,
+      );
+      _aiItinerary = result;
+    } catch (err) {
+      _aiError = err.toString().replaceFirst('Bad state: ', '');
+    } finally {
+      _isGeneratingAi = false;
+      notifyListeners();
+    }
+  }
+
+  void applyAiRecommendedPackage(AiRecommendedPackage pkg) {
+    _selectedAccId = pkg.accommodationId;
+    _selectedTransId = pkg.transportId;
+    notifyListeners();
+  }
+
+  String _generateBookingCode() {
+    final now = DateTime.now();
+    final y = now.year.toString();
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    final seq = (100 + (_savedTrips.length * 7 + now.second) % 900).toString();
+    return 'NG-AI-$y$m$d-$seq';
+  }
+
+  SavedCustomTrip? bookAiPackageOneClick(AiRecommendedPackage pkg) {
+    final targetDest = _aiItinerary?.destinationId;
+    if (targetDest != null && targetDest != _selectedDestinationId) {
+      _selectedDestinationId = targetDest;
+    }
+    _selectedAccId = pkg.accommodationId;
+    _selectedTransId = pkg.transportId;
+
+    final pricing = activePricing;
+    if (!pricing.stockSufficient) return null;
+
+    final dest = currentDestination;
+    final acc = selectedAccommodation;
+    final trans = selectedTransport;
+    final route = activeRouteMetrics;
+
+    final booking = SavedCustomTrip(
+      id: 'ai-trip-${DateTime.now().microsecondsSinceEpoch}',
+      destinationId: dest.id,
+      destinationName: dest.name,
+      accommodation: acc,
+      transport: trans,
+      totalDistanceKm: route.totalDistanceKm,
+      estimatedTravelMinutes: route.estimatedTravelMinutes,
+      timeSavedMinutes: route.timeSavedMinutes,
+      pricing: pricing,
+      profile: _profile,
+      sawScore: pkg.sawScore,
+      topsisScore: pkg.topsisScore,
+      createdAt: DateTime.now(),
+      bookingCode: _generateBookingCode(),
+      aiItineraryTitle:
+          _aiItinerary?.title ?? 'Rencana Perjalanan AI ${dest.name}',
+      aiSource: _aiItinerary?.source ?? 'fallback-local',
+    );
+
+    _savedTrips.insert(0, booking);
+    _lastDeletedTrip = null;
+    notifyListeners();
+    return booking;
   }
 
   SavedCustomTrip? saveActivePlan() {
@@ -302,7 +409,7 @@ class CustomTripViewModel extends ChangeNotifier {
         lat: dest.lat + distanceOffsetKm * 0.007,
         lng: dest.lng + distanceOffsetKm * 0.0055,
         capacityPax: capacityPax.clamp(1, 12),
-        pricePerNight: pricePerNight.clamp(100000, 10000000),
+        pricePerNight: pricePerNight.clamp(50000, 10000000),
         comfortScore: 8.1,
         ratingAvg: 4.65,
         availableStock: 4,
@@ -336,7 +443,7 @@ class CustomTripViewModel extends ChangeNotifier {
         lat: dest.lat - distanceOffsetKm * 0.0065,
         lng: dest.lng + distanceOffsetKm * 0.005,
         capacityPassengers: capacityPassengers.clamp(1, 20),
-        pricePerDay: pricePerDay.clamp(80000, 10000000),
+        pricePerDay: pricePerDay.clamp(50000, 10000000),
         comfortScore: 8.2,
         ratingAvg: 4.7,
         availableUnits: 3,
@@ -351,27 +458,5 @@ class CustomTripViewModel extends ChangeNotifier {
     _destinations = _repository.loadInitialDestinations();
     _syncDefaultPair();
     notifyListeners();
-  }
-}
-bool _isGeneratingAi = false;
-  String? _aiError;
-  AiItineraryResult? _aiItinerary;
-
-  bool get isGeneratingAi => _isGeneratingAi;
-  String? get aiError => _aiError;
-  AiItineraryResult? get aiItinerary => _aiItinerary;
-
-  Future<void> generateAiItinerary({
-    String travelStyle = '',
-    String baseUrl = 'http://10.0.2.2:3006',
-  }) async {
-    
-  }
-
-  void applyAiRecommendedPackage(Map<String, dynamic> pkg) {
-    final accId = pkg['accommodationId']?.toString();
-    final transId = pkg['transportId']?.toString();
-    if (accId != null) pickAccommodation(accId);
-    if (transId != null) pickTransport(transId);
   }
 }
