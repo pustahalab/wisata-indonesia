@@ -16,3 +16,15 @@ String distance(num meters) =>
 /// 2026-12-20 -> "20/12/2026".
 String dateLabel(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+
+/// 6220000 -> "5,9 MB", 340000 -> "332 KB". Memakai koma desimal.
+String sizeLabel(int bytes) {
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).round()} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1).replaceAll('.', ',')} MB';
+}
+
+/// "Kabupaten Manggarai Barat" -> "Kab. Manggarai Barat".
+String shortRegionName(String name) => name.startsWith('Kabupaten ')
+    ? 'Kab. ${name.substring('Kabupaten '.length)}'
+    : name;

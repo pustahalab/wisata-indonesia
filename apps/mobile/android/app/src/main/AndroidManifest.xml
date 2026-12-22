@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Dibutuhkan versi rilis untuk mengunduh paket peta offline dan memanggil API -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="nusantarago_mobile"
         android:name="${applicationName}"
