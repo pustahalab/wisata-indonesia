@@ -65,6 +65,9 @@ test('confirmBookingTickets checks quota, inserts zero-priced ticket item, and c
   assert.equal(result.status, 'confirmed');
   assert.equal(result.ticket_reservations_created, 1);
   assert.equal(queries.some(q => q.sql.includes('COMMIT')), true);
+  const soldQuery = queries.find(q => q.sql.includes('COALESCE(SUM(bi.quantity), 0)::int AS sold'));
+  assert.match(soldQuery.sql, /'paid', 'confirmed', 'completed'/);
+  assert.match(soldQuery.sql, /b\.expires_at > statement_timestamp\(\)/);
 });
 
 test('confirmBookingTickets rolls back and throws ConflictException when quota is insufficient', async () => {
@@ -97,7 +100,7 @@ test('confirmBookingTickets rolls back and throws ConflictException when quota i
 });
 
 test('confirmBookingTickets returns idempotent response if booking is already confirmed', async () => {
-  const { pool } = createMockDb({
+  const { pool, queries } = createMockDb({
     clientQuery: async (sql) => {
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rowCount: 0, rows: [] };
       if (sql.includes('FROM bookings WHERE id = $1 FOR UPDATE')) {
@@ -117,7 +120,7 @@ test('confirmBookingTickets returns idempotent response if booking is already co
 });
 
 test('getAvailability and listPartnerReservations validate inputs and return formatted data', async () => {
-  const { pool } = createMockDb({
+  const { pool, queries } = createMockDb({
     poolQuery: async (sql) => {
       if (sql.includes('FROM destination_tickets dt')) {
         return { rowCount: 1, rows: [{ ticket_id: TICKET_ID, ticket_name: 'Tiket Domestik', daily_quota: 100, sold: 12 }] };
@@ -139,6 +142,9 @@ test('getAvailability and listPartnerReservations validate inputs and return for
     sold: 12,
     available: 88
   });
+  const availabilityQuery = queries.find(q => q.sql.includes('FROM destination_tickets dt'));
+  assert.match(availabilityQuery.sql, /'paid', 'confirmed', 'completed'/);
+  assert.match(availabilityQuery.sql, /b\.expires_at > statement_timestamp\(\)/);
 
   const list = await service.listPartnerReservations(PARTNER_ID);
   assert.equal(list.items.length, 1);

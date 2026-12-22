@@ -1,0 +1,123 @@
+openapi: 3.0.3
+info:
+  title: NusantaraGo Review & Poin API
+  version: 0.1.0
+  description: |
+    Issue #32 (Sprint 6, Squad 2). Autentikasi sementara lewat header x-user-id dan x-user-role
+    yang diisi gateway (PENDING-DECISION); jangan diekspos langsung ke publik.
+servers:
+  - url: http://localhost:3100/api/v1
+components:
+  securitySchemes:
+    userId: { type: apiKey, in: header, name: x-user-id }
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+    offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+  schemas:
+    Error: { type: object, properties: { message: { type: string } } }
+    Review:
+      type: object
+      properties:
+        review_id: { type: string, format: uuid }
+        destination_id: { type: string, format: uuid }
+        destination_name: { type: string }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        comment: { type: string }
+        verified: { type: boolean }
+        author_name: { type: string, example: Dewi A. }
+        visit_date: { type: string, format: date, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [published, hidden] }
+    ReviewableVisit:
+      type: object
+      properties:
+        visit_id: { type: string, format: uuid }
+        booking_code: { type: string }
+        destination_id: { type: string, format: uuid }
+        destination_name: { type: string }
+        visit_date: { type: string, format: date, nullable: true }
+        scanned_at: { type: string, format: date-time, nullable: true }
+    PointTransaction:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        points: { type: integer }
+        reason: { type: string, enum: [review_posted, destination_approved, adjustment] }
+        description: { type: string }
+        created_at: { type: string, format: date-time, nullable: true }
+paths:
+  /users/me/reviewable-visits:
+    get:
+      summary: Tiket yang sudah dipindai dan belum diulas
+      security: [{ userId: [] }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/ReviewableVisit' } } } } } } }
+        '401': { description: x-user-id tidak valid, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /users/me/points:
+    get:
+      summary: Saldo dan riwayat poin
+      security: [{ userId: [] }]
+      parameters: [{ $ref: '#/components/parameters/limit' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { balance: { type: integer }, items: { type: array, items: { $ref: '#/components/schemas/PointTransaction' } } } } } } }
+  /destinations/{id}/reviews:
+    get:
+      summary: Ulasan terbit sebuah destinasi
+      parameters: [{ $ref: '#/components/parameters/id' }, { $ref: '#/components/parameters/limit' }, { $ref: '#/components/parameters/offset' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { destination_name: { type: string }, rating_avg: { type: number }, review_count: { type: integer }, items: { type: array, items: { $ref: '#/components/schemas/Review' } } } } } } }
+        '404': { description: Destinasi tidak ditemukan }
+    post:
+      summary: Kirim ulasan untuk kunjungan yang sudah dipindai
+      security: [{ userId: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visit_id, rating, comment]
+              properties:
+                visit_id: { type: string, format: uuid, description: ID booking_item tiket yang dipindai }
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                comment: { type: string, minLength: 10, maxLength: 1000 }
+      responses:
+        '201': { description: Dibuat, content: { application/json: { schema: { type: object, properties: { review_id: { type: string, format: uuid }, points_awarded: { type: integer } } } } } }
+        '400': { description: Input tidak valid }
+        '401': { description: x-user-id tidak valid }
+        '403': { description: Tiket belum dipindai di destinasi ini }
+        '404': { description: Destinasi tidak ditemukan }
+        '409': { description: Kunjungan sudah pernah diulas }
+  /admin/reviews:
+    get:
+      summary: Semua ulasan untuk moderasi (admin)
+      security: [{ userId: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [published, hidden] } }
+        - { $ref: '#/components/parameters/limit' }
+        - { $ref: '#/components/parameters/offset' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/Review' } } } } } } }
+        '403': { description: Bukan admin }
+  /reviews/{id}/status:
+    patch:
+      summary: Sembunyikan atau pulihkan ulasan (admin)
+      security: [{ userId: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [published, hidden] } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { review_id: { type: string }, status: { type: string }, rating_avg: { type: number }, review_count: { type: integer } } } } } }
+        '403': { description: Bukan admin }
+        '404': { description: Ulasan tidak ditemukan }
+  /admin/destinations/{id}/approval-points:
+    post:
+      summary: Beri poin kepada pengaju destinasi yang disetujui (admin, idempoten)
+      security: [{ userId: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { points_awarded: { type: integer }, already_awarded: { type: boolean } } } } } }
+        '409': { description: Destinasi belum approved atau tanpa pengaju }
