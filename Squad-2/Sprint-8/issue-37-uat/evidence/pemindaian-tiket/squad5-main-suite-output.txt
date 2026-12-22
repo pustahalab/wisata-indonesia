@@ -1,0 +1,87 @@
+Current main: original Squad 5 suite. Mock fixture unchanged.
+Command: npm test
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> api-core-sprint3@1.0.0 test
+> node src/test/ticket-qr.test.js
+
+
+======================================================
+🧪 MEMULAI PENGUJIAN OTOMATIS: SPRINT 3 (ISSUE #15)
+======================================================
+
+🔹 [TEST 1] Penerbitan QR E-Tiket untuk TKT-001 (Danau Kelimutu)
+   ✅ PASS: QR Code berhasil diterbitkan.
+      Token Base64: [redacted test token]
+
+🔹 [TEST 2] Scan Pertama Kali di Gerbang Danau Kelimutu (DEST-Kelimutu)
+   ❌ FAIL: {
+  success: false,
+  validationStatus: 'EXPIRED',
+  message: 'Tiket sudah hangus (Berlaku pada 2026-12-01)'
+}
+
+🔹 [TEST 3] Scan Ulang QR yang Sama (Cegah Screenshot / Tiket Ganda)
+   ❌ FAIL: {
+  success: false,
+  validationStatus: 'EXPIRED',
+  message: 'Tiket sudah hangus (Berlaku pada 2026-12-01)'
+}
+
+🔹 [TEST 4] Scan QR Palsu / Dimodifikasi Hacker (Uji Integritas HMAC)
+   ✅ PASS: Ditolak dengan Tepat (HMAC Signature Mismatch)!
+      Pesan: Akses ditolak. QR telah dimodifikasi
+
+🔹 [TEST 5] Scan Tiket Puncak Bromo di Gerbang Danau Kelimutu
+   ✅ PASS: Ditolak dengan Tepat (Lokasi Gerbang Salah)!
+      Pesan: Tiket ini untuk Puncak Bromo, bukan untuk lokasi gerbang ini!
+
+🔹 [TEST 6] Scan Tiket yang Tanggalnya Sudah Lewat (TKT-004 Safari)
+   ✅ PASS: Ditolak dengan Tepat (Tiket Kedaluwarsa/Hangus)!
+      Pesan: Tiket sudah hangus (Berlaku pada 2026-11-10)
+
+======================================================
+📊 HASIL PENGUJIAN: 4 / 6 SKENARIO LOLOS!
+⚠️ Ada skenario yang belum lolos. Silakan tinjau log di atas.
+======================================================
+
+Process exit: 0
+
+Second run: date-only adjustment to TKT-001 in memory (UTC date); source files unchanged.
+Command: node -e "require('./src/data/tickets.mock').find(t=>t.ticketId==='TKT-001').visitDate=new Date().toISOString().slice(0,10);require('./src/test/ticket-qr.test.js')"
+
+======================================================
+🧪 MEMULAI PENGUJIAN OTOMATIS: SPRINT 3 (ISSUE #15)
+======================================================
+
+🔹 [TEST 1] Penerbitan QR E-Tiket untuk TKT-001 (Danau Kelimutu)
+   ✅ PASS: QR Code berhasil diterbitkan.
+      Token Base64: [redacted test token]
+
+🔹 [TEST 2] Scan Pertama Kali di Gerbang Danau Kelimutu (DEST-Kelimutu)
+   ✅ PASS: Akses Diterima (ACCESS_GRANTED)!
+      Pengunjung: [redacted mock name]
+      Waktu Masuk: 2026-12-22T08:42:17.316Z
+
+🔹 [TEST 3] Scan Ulang QR yang Sama (Cegah Screenshot / Tiket Ganda)
+   ✅ PASS: Ditolak dengan Tepat (Tiket Sudah Pernah Digunakan)!
+      Pesan Penolakan: Tiket sudah pernah digunakan pada 2026-12-22T08:42:17.316Z di gerbang GATE-KELIMUTU-01!
+
+🔹 [TEST 4] Scan QR Palsu / Dimodifikasi Hacker (Uji Integritas HMAC)
+   ✅ PASS: Ditolak dengan Tepat (HMAC Signature Mismatch)!
+      Pesan: Akses ditolak. QR telah dimodifikasi
+
+🔹 [TEST 5] Scan Tiket Puncak Bromo di Gerbang Danau Kelimutu
+   ✅ PASS: Ditolak dengan Tepat (Lokasi Gerbang Salah)!
+      Pesan: Tiket ini untuk Puncak Bromo, bukan untuk lokasi gerbang ini!
+
+🔹 [TEST 6] Scan Tiket yang Tanggalnya Sudah Lewat (TKT-004 Safari)
+   ✅ PASS: Ditolak dengan Tepat (Tiket Kedaluwarsa/Hangus)!
+      Pesan: Tiket sudah hangus (Berlaku pada 2026-11-10)
+
+======================================================
+📊 HASIL PENGUJIAN: 6 / 6 SKENARIO LOLOS!
+🎉 SEMUA SKENARIO BERHASIL! E-TICKETING & SCANNER SIAP DIGUNAKAN.
+======================================================
+
+Process exit: 0

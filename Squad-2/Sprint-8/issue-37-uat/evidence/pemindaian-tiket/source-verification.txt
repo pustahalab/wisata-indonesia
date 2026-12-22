@@ -1,0 +1,46 @@
+Repository: https://github.com/pustahalab/wisata-indonesia (main; downloaded 22 December 2026 via GitHub Code > Download ZIP)
+Archive SHA256: c4da79894582469c205c7d8ee574112dc287098f2492fb4d1ac467b1c3df739b
+Archive entries: 1603
+No Git metadata; archive hash identifies tested snapshot.
+
+Original package files verified byte-for-byte after testing:
+c65b4a888ce4a7a89cd6f544dbc12336e23b11eb33cdaeee2d632c05cf4d2ce9  Squad-5/sprint-3/services/api-core/.env.example  UNCHANGED
+c791e8d41a4334fea9cf422954d1a8625f3a937abdcf064daac72dea721791cd  Squad-5/sprint-3/services/api-core/package-lock.json  UNCHANGED
+639adf747e9c15018752f0c0a8dcbbb59337ef8cfb492508c29521a5924318d4  Squad-5/sprint-3/services/api-core/package.json  UNCHANGED
+7708317b9ef6b45c304e36c7725437ad7cd832d9d7f87f2459f7f37912844d0c  Squad-5/sprint-3/services/api-core/src/app.js  UNCHANGED
+5ac5ce2828051c5200a36b99460651562b308315b17bcfcaef73864386326328  Squad-5/sprint-3/services/api-core/src/controllers/ticket.controller.js  UNCHANGED
+7cd174698a4fcfea1e0e85c5449917aa161ba60002246ef05dae27732b9edbcf  Squad-5/sprint-3/services/api-core/src/data/tickets.mock.js  UNCHANGED
+14286465b3079f35a3a6fed621923cd5d04592ecf5c9f0e3463b7aee0faf6fbb  Squad-5/sprint-3/services/api-core/src/routes/ticket.routes.js  UNCHANGED
+76998a0ffad048e5dc7594ffa6d72794e10925e444fd7cec789b70ab670a1c5e  Squad-5/sprint-3/services/api-core/src/server.js  UNCHANGED
+9fa82510793648a334ed7e610dea48856d8f18beb63067110069d43694eb0aed  Squad-5/sprint-3/services/api-core/src/test/ticket-qr.test.js  UNCHANGED
+dd1d42b959b2e27d6d0603d80a011d07dc85530ab9202f5eae0db079c0266556  Squad-5/sprint-3/services/api-core/src/utils/hmac.util.js  UNCHANGED
+eea1d6049c849f7dc3f5cb1fdd5de9cc0745ddbad53bfe3162caabd0f60268b2  Squad-5/sprint-3/services/api-core/src/utils/qr.util.js  UNCHANGED
+Total original package files unchanged: 11
+
+Comparison with previous snapshot:
+SAME  Squad-5/sprint-3/services/api-core/.env.example
+SAME  Squad-5/sprint-3/services/api-core/package-lock.json
+SAME  Squad-5/sprint-3/services/api-core/package.json
+SAME  Squad-5/sprint-3/services/api-core/src/app.js
+SAME  Squad-5/sprint-3/services/api-core/src/controllers/ticket.controller.js
+SAME  Squad-5/sprint-3/services/api-core/src/data/tickets.mock.js
+SAME  Squad-5/sprint-3/services/api-core/src/routes/ticket.routes.js
+SAME  Squad-5/sprint-3/services/api-core/src/server.js
+CHANGED  Squad-5/sprint-3/services/api-core/src/test/ticket-qr.test.js
+SAME  Squad-5/sprint-3/services/api-core/src/utils/hmac.util.js
+SAME  Squad-5/sprint-3/services/api-core/src/utils/qr.util.js
+
+Filename search (scanner|qr.?code|ticket.?scan|scan.?ticket):
+wisata-indonesia-main/Squad-2/Sprint-5/production-api/src/common/guards/scanner-service.guard.ts
+
+Source text search (selected source extensions, <=1.5MB; generated/cache/lockfiles excluded):
+wisata-indonesia-main/Squad-2/Sprint-5/dss-payout-dashboard/migrations/003_issue22_payout_attempt_events.sql  |  ticket_scan_events
+wisata-indonesia-main/Squad-2/Sprint-5/dss-payout-dashboard/server.js  |  ticket_scan_events
+wisata-indonesia-main/Squad-2/Sprint-5/production-api/migrations/002_issue22_ticket_payout.sql  |  ticket_scan_events
+wisata-indonesia-main/Squad-2/Sprint-5/production-api/migrations/003_issue22_payout_attempt_events.sql  |  ticket_scan_events
+wisata-indonesia-main/Squad-2/Sprint-5/production-api/payouts/payout.service.ts  |  ticket_scan_events
+wisata-indonesia-main/Squad-5/sprint-3/services/api-core/src/controllers/ticket.controller.js  |  validateGateScan
+wisata-indonesia-main/Squad-5/sprint-3/services/api-core/src/routes/ticket.routes.js  |  validateGateScan
+wisata-indonesia-main/Squad-5/sprint-3/services/api-core/src/test/ticket-qr.test.js  |  validateGateScan
+
+Search did not identify a deployable scanner-camera frontend in main; search scope is limited and does not establish absence in other branches or deployment.

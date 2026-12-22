@@ -1,0 +1,82 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const base = path.resolve(process.argv[2]);
+process.env.HMAC_TICKET_SECRET = 'local-uat-only-' + require('node:crypto').randomBytes(32).toString('hex');
+const app = require(path.join(base,'src/app.js'));
+const tickets = require(path.join(base,'src/data/tickets.mock.js'));
+const { generateHMACSignature } = require(path.join(base,'src/utils/hmac.util.js'));
+const initial = structuredClone(tickets);
+const today = new Date().toISOString().slice(0,10);
+const tomorrow = new Date(Date.now()+86400000).toISOString().slice(0,10);
+const restore = () => tickets.splice(0,tickets.length,...structuredClone(initial));
+const server = app.listen(0,'127.0.0.1');
+(async () => {
+ await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
+ const origin = 'http://127.0.0.1:'+server.address().port;
+ async function post(route,body){
+   const r=await fetch(origin+'/api/v1/tickets/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   return {http:r.status,body:await r.json()};
+ }
+ async function gen(id){
+   const r=await post('generate',{ticketId:id});
+   assert.equal(r.http,200);
+   assert.equal(typeof r.body.data.qrToken,'string');
+   assert.ok(r.body.data.qrImage.startsWith('data:image/png;base64,'));
+   return r.body.data.qrToken;
+ }
+ const scan = (token,destination='DEST-Kelimutu') => post('scan',{qrToken:token,gateDestinationId:destination,gateScannerId:'UAT-GATE'});
+ const first=()=>tickets.find(t=>t.ticketId==='TKT-001');
+ let pass=0,fail=0;
+ function observe(id,result,expectedHttp,expectedCode,notes='',targetId='TKT-001',expectedState){
+   const state = tickets.find(t=>t.ticketId===targetId)?.status;
+   const denied = expectedHttp === '4xx';
+   const ok = (denied ? result.http>=400 && result.http<500 && result.body.success===false : result.http===expectedHttp && result.body.validationStatus===expectedCode && result.body.success===(expectedHttp===200)) && (expectedState===undefined || state===expectedState);
+   if(ok)pass++;else fail++;
+   console.log(JSON.stringify({id,http:result.http,validationStatus:result.body.validationStatus,success:result.body.success,targetId,ticketStatus:state,expectedHttp,expectedCode,expectedState,result:ok?'PASS':'FAIL',notes}));
+ }
+ console.log(JSON.stringify({node:process.version,utcDate:today,sourceFixtureDate:first().visitDate,base:'Squad-5/sprint-3/services/api-core',sourceFilesModified:false}));
+ const health = await fetch(origin+'/health');
+ console.log(JSON.stringify({id:'HEALTH',http:health.status,body:await health.json()}));
+ assert.equal(health.status,200);
+ restore();
+ let token=await gen('TKT-001');
+ observe('BASELINE-EXPIRED',await scan(token),410,'EXPIRED','Fixture asli; tanggal kunjungan 2026-12-01','TKT-001','EXPIRED');
+ restore(); first().visitDate=today; token=await gen('TKT-001');
+ observe('T1',await scan(token),200,'ACCESS_GRANTED','Fixture mock bawaan; hanya visitDate disesuaikan di RAM; tanpa autentikasi','TKT-001','USED');
+ observe('T4',await scan(token),409,'Already_Used','Token T1 yang sama, proses server sama','TKT-001','USED');
+ restore(); first().visitDate=today; token=await gen('TKT-001');
+ observe('T2-MALFORMED',await scan('not-a-qr-token'),400,'INVALID_QR_FORMAT','Input test lokal','TKT-001','ACTIVE');
+ const raw=JSON.parse(Buffer.from(token,'base64').toString('utf8'));
+ raw.visitDate='2099-01-01';
+ const tampered=Buffer.from(JSON.stringify(raw)).toString('base64');
+ observe('T2-TAMPERED',await scan(tampered),403,'TAMPERED_QR','Token generator lokal diubah tanpa memperbarui signature','TKT-001','ACTIVE');
+ const payload={ticketId:'UAT-UNKNOWN',bookingId:'UAT-UNKNOWN-BOOKING',destinationId:'DEST-Kelimutu',visitDate:today};
+ const signedUnknown=Buffer.from(JSON.stringify({...payload,signature:generateHMACSignature(payload)})).toString('base64');
+ observe('T2-UNKNOWN',await scan(signedUnknown),404,'Not_Found','Token fixture lokal bertanda tangan dengan id tidak ada; tiket normal tidak berubah','TKT-001','ACTIVE');
+ observe('WRONG-GATE',await scan(token,'DEST-BROMO'),400,'WRONG_DESTINATION','Token valid dipakai pada destinasi lain','TKT-001','ACTIVE');
+ restore();
+ token=await gen('TKT-004');
+ observe('T3',await scan(token,'DEST-Safari'),410,'EXPIRED','Fixture asli TKT-004','TKT-004','EXPIRED');
+ restore();
+ token=await gen('TKT-003');
+ observe('ALREADY-USED-FIXTURE',await scan(token,'DEST-Toba'),409,'Already_Used','Fixture asli sudah USED','TKT-003','USED');
+ restore();
+ first().visitDate=tomorrow;
+ token=await gen('TKT-001');
+ observe('BUG-FUTURE-DATE',await scan(token),'4xx','REJECTED','Ekspektasi keamanan tambahan: tiket tanggal esok tidak memberi akses','TKT-001','ACTIVE');
+ restore();
+ first().visitDate=today;
+ first().status='CANCELLED';
+ token=await gen('TKT-001');
+ observe('BUG-CANCELLED',await scan(token),'4xx','REJECTED','Ekspektasi keamanan tambahan: tiket dibatalkan tidak memberi akses','TKT-001','CANCELLED');
+ restore();
+ first().visitDate=today; token=await gen('TKT-001');
+ const both=await Promise.all([scan(token),scan(token)]);
+ const codes=both.map(r=>r.body.validationStatus).sort();
+ const concurrentOk=codes.join(',')==='ACCESS_GRANTED,Already_Used' && both.map(r=>r.http).sort().join(',')==='200,409' && first().status==='USED';
+ if(concurrentOk)pass++;else fail++;
+ console.log(JSON.stringify({id:'CONCURRENT-SINGLE-PROCESS',responses:both.map(r=>({http:r.http,validationStatus:r.body.validationStatus})),ticketStatus:first().status,result:concurrentOk?'PASS':'FAIL',notes:'Tidak menguji database atau multi-instance'}));
+ console.log(JSON.stringify({assertionSummary:{pass,fail},note:'FAIL adalah hasil tidak memenuhi ekspektasi keamanan tambahan; status UAT pengguna tetap BLOCKED'}));
+ restore();
+ process.exitCode=fail?1:0;
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>server.close());
