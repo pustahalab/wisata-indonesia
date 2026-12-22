@@ -4,6 +4,7 @@ import 'data/api_config.dart';
 import 'data/repositories/trip_api.dart';
 import 'ui/core/perf_log.dart';
 import 'ui/features/cart/view_models/cart_controller.dart';
+import 'ui/features/offline_map/view_models/offline_map_controller.dart';
 import 'ui/features/trip/view_models/destination_search.dart';
 import 'ui/features/trip/views/trip_home_screen.dart';
 
@@ -12,12 +13,14 @@ void main() {
 }
 
 class NusantaraGoApp extends StatefulWidget {
-  const NusantaraGoApp({super.key, this.api, this.cart, this.search});
+  const NusantaraGoApp(
+      {super.key, this.api, this.cart, this.search, this.offlineMap});
 
   /// Diisi saat testing. Kalau kosong, dipakai MockTripApi dan CartController asli.
   final TripApi? api;
   final CartController? cart;
   final DestinationSearch? search;
+  final OfflineMapController? offlineMap;
 
   @override
   State<NusantaraGoApp> createState() => _NusantaraGoAppState();
@@ -32,6 +35,13 @@ class _NusantaraGoAppState extends State<NusantaraGoApp> {
       (ApiConfig.useMock
           ? MockDestinationSearch()
           : ApiDestinationSearch(_api));
+
+  late final OfflineMapController _offlineMap = widget.offlineMap ??
+      OfflineMapController(
+        api: ApiConfig.createOfflineMapApi(),
+        openStore: ApiConfig.openOfflineStore,
+        fetch: ApiConfig.createTileFetcher(),
+      );
 
   @override
   void initState() {
@@ -50,7 +60,12 @@ class _NusantaraGoAppState extends State<NusantaraGoApp> {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         useMaterial3: true,
       ),
-      home: TripHomeScreen(api: _api, cart: _cart, search: _search),
+      home: TripHomeScreen(
+        api: _api,
+        cart: _cart,
+        search: _search,
+        offlineMap: _offlineMap,
+      ),
     );
   }
 }

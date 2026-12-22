@@ -3,21 +3,25 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../data/repositories/trip_api.dart';
 import '../../cart/view_models/cart_controller.dart';
 import '../../cart/views/cart_screen.dart';
+import '../../offline_map/view_models/offline_map_controller.dart';
+import '../../offline_map/views/offline_map_screen.dart';
 import '../view_models/destination_search.dart';
 import 'search_screen.dart';
 
-/// Layar utama: tab Telusur dan tab Keranjang.
+/// Layar utama: tab Telusur, Keranjang, dan Peta offline.
 class TripHomeScreen extends StatefulWidget {
   const TripHomeScreen({
     super.key,
     required this.api,
     required this.cart,
     required this.search,
+    required this.offlineMap,
   });
 
   final TripApi api;
   final CartController cart;
   final DestinationSearch search;
+  final OfflineMapController offlineMap;
 
   @override
   State<TripHomeScreen> createState() => _TripHomeScreenState();
@@ -31,6 +35,7 @@ class _TripHomeScreenState extends State<TripHomeScreen> {
     final pages = <Widget>[
       SearchScreen(api: widget.api, cart: widget.cart, search: widget.search),
       CartScreen(api: widget.api, cart: widget.cart),
+      OfflineMapScreen(controller: widget.offlineMap),
     ];
 
     return Scaffold(
@@ -52,6 +57,8 @@ class _TripHomeScreenState extends State<TripHomeScreen> {
             ),
             label: 'Keranjang',
           ),
+          const NavigationDestination(
+              icon: Icon(Icons.map_outlined), label: 'Peta offline'),
         ],
       ),
     );
