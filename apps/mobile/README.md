@@ -148,3 +148,36 @@ Kesalahan dari server diteruskan sebagai `TripApiException` yang memiliki `code`
 - `HttpTripApi` menerima alamat pencarian dan proximity terpisah melalui `searchBaseUrl` dan `proximityBaseUrl`. Jika alamat tersebut tidak diisi, klien memakai `baseUrl`.
 - Validasi tanggal menggunakan tanggal perangkat. Tanggal yang sudah lewat ditolak.
 - Jalankan `flutter test` dari folder `apps/mobile` untuk memeriksa unit test dan widget test.
+
+## Peta offline (Sprint 7, Squad 1)
+
+Sisi aplikasi dari fitur "Unduh peta offline". Server-nya ada di `Squad-1/sprint-7/offline-map` (port 3300). Tab baru **Peta offline** di navigasi bawah.
+
+Alur pengguna:
+
+1. Daftar wilayah dimuat dari server. Setiap wilayah punya tombol **Unduh peta Kab. X**.
+2. Sebelum mengunduh, aplikasi menampilkan jumlah potongan peta dan perkiraan ukuran (dari manifest), jadi pengguna bisa memilih.
+3. Tile diunduh dan disimpan di HP, lengkap dengan pin destinasi. Ada progres dan tombol **Batal**.
+4. **Buka peta** membaca tile dari penyimpanan HP tanpa memanggil internet. Daftar paket yang sudah diunduh tetap tampil walaupun server tidak terjangkau.
+5. Kalau destinasi di wilayah itu berubah di server, paket ditandai dan muncul tombol **Perbarui**. **Hapus** membuang paket dari HP.
+
+| Berkas | Fungsi |
+| --- | --- |
+| `lib/domain/models/offline_map.dart` | Model wilayah, manifest, pin, dan paket yang tersimpan |
+| `lib/domain/offline/tile_math.dart` | Hitungan tile (sama dengan `tile-math.js` di server) |
+| `lib/data/repositories/offline_map_api.dart`, `http_offline_map_api.dart`, `mock_offline_map_api.dart` | Antarmuka API, klien HTTP, dan data demo |
+| `lib/data/repositories/tile_fetchers.dart` | Pengambil tile lewat internet dan versi demo |
+| `lib/data/offline/tile_downloader.dart` | Unduh paralel (4 sekaligus), ulangi 2 kali bila gagal, lewati tile yang sudah ada, bisa dibatalkan |
+| `lib/data/offline/offline_store.dart`, `file_offline_store.dart`, `offline_store_io.dart`, `offline_store_stub.dart` | Penyimpanan paket: berkas di HP, memori di web dan mode demo |
+| `lib/ui/features/offline_map/view_models/offline_map_controller.dart` | Logika unduh, batal, hapus, dan status paket |
+| `lib/ui/features/offline_map/views/` | Layar daftar paket dan layar peta |
+| `test/offline_*_test.dart` | Test hitungan tile, penyimpanan, pengunduh, controller, dan layar |
+
+Beberapa hal yang perlu diketahui:
+
+- Ringkasan paket baru ditulis setelah **semua** tile berhasil. Unduhan yang gagal atau dibatalkan tidak dianggap paket, tapi tile yang sudah masuk dipakai lagi saat diunduh ulang.
+- Server di `ApiConfig` port 3300 (`offlineMapPort`). Mode demo (`USE_MOCK=true`, bawaan) memakai data tiruan dan penyimpanan memori. Untuk server asli: `flutter run --dart-define=USE_MOCK=false` dan isi `TILE_URL_TEMPLATE` server dengan server tile milik proyek, bukan server publik OpenStreetMap.
+- Dependensi baru: `path_provider`. Jalankan `flutter pub get` setelah menarik perubahan ini.
+- Izin `INTERNET` ditambahkan ke `AndroidManifest.xml` utama (sebelumnya hanya ada di debug dan profile).
+- Layar peta menggambar semua tile satu level zoom sekaligus. Zoom awal dipilih supaya jumlahnya maksimal 120 tile. Wilayah dengan ribuan tile di zoom tinggi masih perlu tampilan yang hanya merender area yang terlihat.
+

@@ -6,7 +6,7 @@ Epic Offline Map Navigation, 8 SP. Dikerjakan Anastasya Geovani Manurung dan Rad
 
 Di daerah blank spot, wisatawan tetap perlu buka peta. Idenya: selagi masih ada internet, aplikasi mengunduh "paket peta" satu kabupaten/kota, lalu dipakai dari HP saat sinyal hilang.
 
-Kami hanya mengerjakan sisi server, yaitu API yang menyiapkan paket itu. API menghitung tile peta apa saja yang menutup wilayah dan perkiraan ukuran unduhannya, jadi pengguna tahu sebelum mengunduh.
+Sisi server (folder ini) adalah API yang menyiapkan paket itu. Sisi aplikasi yang mengunduh dan menampilkannya ada di `apps/mobile`. API menghitung tile peta apa saja yang menutup wilayah dan perkiraan ukuran unduhannya, jadi pengguna tahu sebelum mengunduh.
 
 ## Endpoint
 
@@ -74,10 +74,10 @@ Dengan data demo, Kab. Manggarai Barat memberi 4 pin dan 311 tile (sekitar 5,9 M
 
 ## Batasan yang diketahui
 
-- Hanya sisi server. Layar unduh dan penyimpanan lokal di `apps/mobile` belum dibuat.
+- Folder ini hanya sisi server. Layar unduh, penyimpanan lokal, dan peta offline ada di `apps/mobile` (lihat bagian "Peta offline" di `apps/mobile/README.md`).
 - Ukuran unduhan hanya perkiraan: jumlah tile × `TILE_AVG_BYTES` (default 20000 byte).
 - Kotak wilayah dianggap tidak melewati garis bujur 180, aman untuk Indonesia.
 - Wilayah dihitung per kabupaten/kota dari titik destinasi approved.
 - Koordinat di data demo perkiraan, bukan hasil survei.
 - Belum dites di database tim dengan PostGIS asli. Query hanya memakai kolom `latitude` dan `longitude`, tanpa fungsi PostGIS.
-- Issue #31 tidak memuat kriteria penerimaan rinci. Kami menganggap Issue ini sisi server (API paket peta). Layar unduh di aplikasi belum termasuk, perlu dikonfirmasi ke Oda.
+- Issue #31 tidak memuat kriteria penerimaan rinci. Awalnya kami mengerjakan sisi server saja. Setelah revisi Sprint 7, sisi aplikasi (tombol "Unduh peta Kab. X", penyimpanan di HP, dan peta tanpa sinyal) dikerjakan di `apps/mobile`.
